@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 310" fill="none">
+  <defs>
+    <radialGradient id="body" cx="35%" cy="24%" r="82%"><stop stop-color="#fff"/><stop offset=".58" stop-color="#fbfdff"/><stop offset="1" stop-color="#b8cce8"/></radialGradient>
+    <linearGradient id="hat" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#344865"/><stop offset=".5" stop-color="#101a30"/><stop offset="1" stop-color="#050a16"/></linearGradient>
+    <linearGradient id="red" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff6460"/><stop offset="1" stop-color="#b30f32"/></linearGradient>
+    <linearGradient id="gift" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff6254"/><stop offset="1" stop-color="#bd1836"/></linearGradient>
+    <filter id="shadow" x="-.3" y="-.3" width="1.6" height="1.7"><feGaussianBlur stdDeviation="7"/></filter>
+  </defs>
+  <ellipse cx="177" cy="283" rx="105" ry="14" fill="#102853" opacity=".25" filter="url(#shadow)"/>
+  <!-- Round three-part snow body -->
+  <ellipse cx="183" cy="224" rx="77" ry="70" fill="url(#body)"/>
+  <ellipse cx="183" cy="143" rx="57" ry="56" fill="url(#body)"/>
+  <circle cx="183" cy="75" r="43" fill="url(#body)"/>
+  <ellipse cx="160" cy="55" rx="15" ry="9" fill="#fff" opacity=".7"/>
+  <!-- rosy cheeks and face -->
+  <ellipse cx="151" cy="83" rx="9" ry="5.5" fill="#f58c9a" opacity=".55"/>
+  <ellipse cx="215" cy="83" rx="9" ry="5.5" fill="#f58c9a" opacity=".55"/>
+  <ellipse cx="167" cy="69" rx="3.3" ry="4.4" fill="#17233b"/><ellipse cx="199" cy="69" rx="3.3" ry="4.4" fill="#17233b"/>
+  <circle cx="168" cy="68" r="1" fill="#fff"/><circle cx="200" cy="68" r="1" fill="#fff"/>
+  <path d="M181 75c8 0 22 4 23 8 0 4-15 9-23 9-4 0-7-3-7-8 0-6 3-9 7-9Z" fill="#f27a27"/>
+  <path d="M177 96c5 7 15 8 21 0" stroke="#27334a" stroke-width="3" stroke-linecap="round"/>
+  <!-- hat -->
+  <path d="M123 53c31-11 78-10 114 1l9 12c-44 10-90 9-132-1l9-12Z" fill="url(#hat)"/>
+  <path d="m143 53 8-39c19-11 47-9 62 3l8 39c-27-6-53-7-78-3Z" fill="url(#hat)"/>
+  <path d="M151 45c19-6 42-6 65 1l2 10c-24-5-47-6-69-3l2-8Z" fill="url(#red)"/>
+  <path d="m150 18 7-7 5 5 5-8 6 7 7-5 3 8 9-3 2 7 9 1-2 8c-20-6-42-6-64-3l2-8 8-2Z" fill="#f5fbff"/>
+  <!-- holly and berries -->
+  <path d="M208 20c13-20 25-17 23-5-8 7-13 10-23 10Zm-3 1c-9-18-21-16-18-5 6 6 11 8 18 8Z" fill="#23834e"/>
+  <circle cx="211" cy="17" r="4.5" fill="#d5223e"/><circle cx="220" cy="20" r="4" fill="#ef394a"/>
+  <!-- striped scarf wraps and hanging tail -->
+  <path d="M138 116c28-12 62-12 91 0l-5 20c-28-9-55-9-82 1l-4-21Z" fill="url(#red)"/>
+  <path d="m153 114 12-2 8 23-12 2-8-23Zm36-2 12 2-3 25-12-2 3-25Z" fill="#fff"/>
+  <path d="M209 126c10-2 19 2 24 8l-8 91c-1 8-8 11-15 7l-14-9 13-97Z" fill="url(#red)"/>
+  <path d="m209 151 18 2-2 20-18-2 2-20Zm-3 43 18 2-2 20-18-2 2-20Z" fill="#fff"/>
+  <path d="m198 228-1 13m11-10-1 14m12-12 1 13m9-15 3 12" stroke="#a80f2d" stroke-width="4" stroke-linecap="round"/>
+  <!-- buttons -->
+  <circle cx="184" cy="169" r="6" fill="#17243b"/><circle cx="186" cy="198" r="6.5" fill="#17243b"/><circle cx="186" cy="229" r="6" fill="#17243b"/>
+  <circle cx="182" cy="167" r="1.8" fill="#71819d"/><circle cx="184" cy="196" r="2" fill="#71819d"/>
+  <!-- twig arms -->
+  <path d="m133 143-33-20-16-23m18 25-3-18m2 18-18-1m123 20 31-22 17-27m-19 29 2-18m-2 18 19 1" stroke="#68472f" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- large wrapped present -->
+  <path d="M32 167h79v69H32z" fill="url(#gift)"/><path d="M63 167h17v69H63z" fill="#ffd45a"/><path d="M32 190h79v14H32z" fill="#ffd45a"/>
+  <path d="M71 168c-30-2-32-17-22-22 11-5 19 12 22 22 4-17 18-26 26-18 8 9-8 18-26 18Z" fill="#f05251" stroke="#bd1836" stroke-width="3"/>
+  <path d="M37 172h69" stroke="#ffaaa0" stroke-width="3" opacity=".65"/>
+  <!-- snow flecks -->
+  <circle cx="136" cy="99" r="2" fill="#fff"/><circle cx="232" cy="104" r="2.5" fill="#fff"/><circle cx="143" cy="250" r="2" fill="#fff"/><circle cx="247" cy="256" r="2" fill="#fff"/>
+</svg>

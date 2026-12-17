@@ -4,6 +4,6 @@ import { it } from 'vitest';
 import { DataStack } from '../lib/data-stack';
 
 it('defines four tables', () => {
-  const stack = new DataStack(new App(), 'test', { stage: 'dev' });
+  const stack = new DataStack(new App({ outdir: 'cdk.out/test-data' }), 'test', { stage: 'dev' });
   Template.fromStack(stack).resourceCountIs('AWS::DynamoDB::Table', 4);
 }, 15000);

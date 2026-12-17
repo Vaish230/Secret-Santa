@@ -1,4 +1,5 @@
 import { createBrowserRouter } from 'react-router';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { RouteError } from '../components/common/RouteError';
 import { AppLayout } from '../components/layout/AppLayout';
 import { LinkButton } from '../components/ui/Button';
@@ -13,6 +14,11 @@ import { MyEventsPage } from '../pages/MyEventsPage';
 import { ProfileSettingsPage } from '../pages/ProfileSettingsPage';
 import { RevealPartyPage } from '../pages/RevealPartyPage';
 import { SecretSantaRevealPage } from '../pages/SecretSantaRevealPage';
+import { RequireAuth } from '../components/common/RequireAuth';
+
+const AuthPage = lazy(() => import('../pages/AuthPage').then((module) => ({ default: module.AuthPage })));
+
+const protect = (element: ReactNode) => <RequireAuth>{element}</RequireAuth>;
 
 export const router = createBrowserRouter([
   {
@@ -20,16 +26,17 @@ export const router = createBrowserRouter([
     errorElement: <RouteError />,
     children: [
       { path: '/', element: <HomePage /> },
-      { path: '/events/new', element: <CreateJoinEventPage /> },
-      { path: '/events', element: <MyEventsPage /> },
-      { path: '/events/:eventId', element: <EventDashboardPage /> },
-      { path: '/events/:eventId/reveal', element: <SecretSantaRevealPage /> },
-      { path: '/reveal', element: <SecretSantaRevealPage /> },
-      { path: '/gift-ideas', element: <GiftIdeasPage /> },
-      { path: '/reveal-party', element: <RevealPartyPage /> },
-      { path: '/leaderboard', element: <LeaderboardPage /> },
-      { path: '/profile', element: <ProfileSettingsPage /> },
-      { path: '/chat', element: <AnonymousChatPage /> },
+      { path: '/auth', element: <Suspense fallback={<div role="status" className="sss-card">Loading secure sign-in…</div>}><AuthPage /></Suspense> },
+      { path: '/events/new', element: protect(<CreateJoinEventPage />) },
+      { path: '/events', element: protect(<MyEventsPage />) },
+      { path: '/events/:eventId', element: protect(<EventDashboardPage />) },
+      { path: '/events/:eventId/reveal', element: protect(<SecretSantaRevealPage />) },
+      { path: '/reveal', element: protect(<SecretSantaRevealPage />) },
+      { path: '/gift-ideas', element: protect(<GiftIdeasPage />) },
+      { path: '/reveal-party', element: protect(<RevealPartyPage />) },
+      { path: '/leaderboard', element: protect(<LeaderboardPage />) },
+      { path: '/profile', element: protect(<ProfileSettingsPage />) },
+      { path: '/chat', element: protect(<AnonymousChatPage />) },
       {
         path: '*',
         element: (

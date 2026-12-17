@@ -1,6 +1,8 @@
-import { Bell, Gift, Menu, Sparkles, X } from 'lucide-react';
+import { Bell, Gift, LogOut, Menu, Sparkles, X } from 'lucide-react';
 import { useState } from 'react';
-import { Link, NavLink, Outlet } from 'react-router';
+import { Link, NavLink, Outlet, useNavigate } from 'react-router';
+import Snowfall from '../ui/Snowfall';
+import { useAuth } from '../../auth/AuthContext';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home', end: true },
@@ -13,10 +15,14 @@ const NAV_ITEMS = [
 
 export const AppLayout = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { user, status, logout } = useAuth();
+  const navigate = useNavigate();
+  const authenticated = status === 'authenticated';
+  const initials = (user?.name ?? user?.email ?? 'SS').split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('');
 
   return (
     <div className="sss-shell">
-      <div className="sss-snow-backdrop" aria-hidden="true" />
+      <Snowfall />
 
       <header className="sss-header">
         <div className="sss-header-inner">
@@ -42,16 +48,13 @@ export const AppLayout = () => {
           </nav>
 
           <div className="sss-header-actions">
-            <Link
+            {authenticated ? <Link
               to="/events/new"
               className="sss-btn sss-btn-primary sss-btn-sm"
               style={{ display: 'inline-flex' }}
-            >
-              <Sparkles size={14} />
-              <span>New Exchange</span>
-            </Link>
+            ><Sparkles size={14} /><span>New Exchange</span></Link> : <Link to="/auth" className="sss-btn sss-btn-primary sss-btn-sm">Sign in</Link>}
 
-            <button
+            {authenticated && <button
               type="button"
               className="sss-icon-btn"
               aria-label="Notifications"
@@ -69,16 +72,18 @@ export const AppLayout = () => {
                   background: 'var(--color-crimson-600)',
                 }}
               />
-            </button>
+            </button>}
 
-            <Link
+            {authenticated && <Link
               to="/profile"
               className="sss-avatar-btn"
               aria-label="Profile and Settings"
               title="Profile & Settings"
             >
-              SD
-            </Link>
+              {initials || 'SS'}
+            </Link>}
+
+            {authenticated && <button type="button" className="sss-icon-btn" aria-label="Sign out" title="Sign out" onClick={async () => { await logout(); navigate('/auth'); }}><LogOut size={17} /></button>}
 
             <button
               type="button"

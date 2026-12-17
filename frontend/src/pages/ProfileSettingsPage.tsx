@@ -1,5 +1,7 @@
 import { Bell, Gift, Lock, Settings, Sliders, User } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
+import type { CurrentUser } from '@sss/shared';
+import { apiGet } from '../api/client';
 import { Button } from '../components/ui/Button';
 import { Badge, Card } from '../components/ui/Card';
 import { InputField, TextAreaField } from '../components/ui/Input';
@@ -16,13 +18,24 @@ const SECTIONS: { id: ProfileSection; label: string; icon: typeof User }[] = [
 
 export const ProfileSettingsPage = () => {
   const [section, setSection] = useState<ProfileSection>('profile');
-  const [fullName, setFullName] = useState('Suyash Date');
-  const [email, setEmail] = useState('suyash.date@acmecorp.com');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [profileError, setProfileError] = useState('');
   const [department, setDepartment] = useState('Platform Engineering');
   const [wishlist, setWishlist] = useState(
     'Mechanical keyboard keycaps, specialty pour-over coffee, hardcover engineering books',
   );
   const [savedNotice, setSavedNotice] = useState(false);
+
+  useEffect(() => {
+    apiGet<CurrentUser>('/me')
+      .then((profile) => {
+        setFullName(profile.name ?? '');
+        setEmail(profile.email ?? '');
+        setProfileError('');
+      })
+      .catch((error: unknown) => setProfileError(error instanceof Error ? error.message : 'Could not load your account profile.'));
+  }, []);
 
   const handleSave = (e: FormEvent) => {
     e.preventDefault();
@@ -70,7 +83,7 @@ export const ProfileSettingsPage = () => {
               SD
             </div>
             <div>
-              <div style={{ fontWeight: 700, color: 'var(--color-navy-900)' }}>{fullName}</div>
+              <div style={{ fontWeight: 700, color: 'var(--color-navy-900)' }}>{fullName || 'Account profile'}</div>
               <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>{email}</div>
             </div>
           </div>
@@ -104,20 +117,22 @@ export const ProfileSettingsPage = () => {
               {savedNotice && <Badge tone="active">Changes saved</Badge>}
             </div>
 
+            {profileError && section === 'profile' && <p className="sss-auth-error" role="alert">{profileError}</p>}
+
             {section === 'profile' && (
               <>
                 <InputField
                   id="profile-name"
                   label="Full Name"
                   value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
+                  readOnly
                 />
                 <InputField
                   id="profile-email"
                   label="Work Email"
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  readOnly
                 />
                 <InputField
                   id="profile-dept"
@@ -156,11 +171,9 @@ export const ProfileSettingsPage = () => {
               </div>
             )}
 
-            <div style={{ marginTop: '0.5rem' }}>
-              <Button type="submit" variant="primary" size="lg">
-                Update Profile
-              </Button>
-            </div>
+            {section !== 'profile' && <div style={{ marginTop: '0.5rem' }}>
+              <Button type="submit" variant="primary" size="lg">Save Preferences</Button>
+            </div>}
           </form>
         </Card>
       </div>

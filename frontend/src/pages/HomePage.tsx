@@ -1,4 +1,3 @@
-import type { Health } from '@sss/shared';
 import {
   ArrowRight,
   Gift,
@@ -8,11 +7,8 @@ import {
   Sparkles,
   Target,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { apiGet } from '../api/client';
 import { LinkButton } from '../components/ui/Button';
-import { Badge, Card } from '../components/ui/Card';
-import { WinterWonderlandScene } from '../components/ui/FestiveIllustrations';
+import { Card } from '../components/ui/Card';
 
 const FEATURES = [
   {
@@ -46,23 +42,12 @@ const FEATURES = [
 ];
 
 export const HomePage = () => {
-  const [apiStatus, setApiStatus] = useState<'checking' | 'connected' | 'offline'>('checking');
-  const [stage, setStage] = useState<string>('');
-
-  useEffect(() => {
-    apiGet<Health>('/health')
-      .then((h) => {
-        setStage(h.stage);
-        setApiStatus('connected');
-      })
-      .catch(() => setApiStatus('offline'));
-  }, []);
-
   return (
-    <div className="sss-animate-in" style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
+    <div className="sss-animate-in sss-home-page" style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
       {/* Hero Section */}
       <Card
         dark
+        className="sss-home-hero"
         style={{
           padding: '2.5rem',
           position: 'relative',
@@ -78,38 +63,18 @@ export const HomePage = () => {
           }}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', zIndex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-              <Badge tone="navy">Enterprise & Team Edition</Badge>
-              <span
-                role="status"
-                style={{
-                  fontSize: 'var(--text-xs)',
-                  padding: '0.25rem 0.7rem',
-                  borderRadius: 'var(--radius-pill)',
-                  background: 'rgba(255, 255, 255, 0.12)',
-                  color: '#e0f2fe',
-                }}
-              >
-                {apiStatus === 'checking' && 'Connecting to platform…'}
-                {apiStatus === 'connected' && `API Connected (${stage})`}
-                {apiStatus === 'offline' && 'Preview Mode (API offline)'}
-              </span>
-            </div>
-
+            <div className="sss-hero-title-wrap">
             <h1
               style={{
-                fontSize: 'clamp(2rem, 3.8vw, 3rem)',
+                fontSize: 'clamp(3.4rem, 6.2vw, 6rem)',
                 fontWeight: 800,
                 lineHeight: 1.12,
                 color: '#ffffff',
               }}
             >
-              Smart Matching.
-              <br />
-              Secret Assignments.
-              <br />
-              Perfect Gifts.
+              Christmas<br />Gifts
             </h1>
+            </div>
 
             <p
               style={{
@@ -118,8 +83,8 @@ export const HomePage = () => {
                 maxWidth: '34rem',
               }}
             >
-              Organize your company or team Secret Santa exchange with intelligent conflict-free
-              matching, privacy-first assignments, and AI-curated gift recommendations.
+              Make Christmas more magical with thoughtful surprises, private wishlists, and a Secret
+              Santa exchange that brings everyone together.
             </p>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.85rem', marginTop: '0.25rem' }}>
@@ -135,9 +100,6 @@ export const HomePage = () => {
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'center' }}>
-            <WinterWonderlandScene style={{ width: '100%', maxWidth: 400, height: 'auto' }} />
-          </div>
         </div>
       </Card>
 

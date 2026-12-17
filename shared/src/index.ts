@@ -5,3 +5,10 @@ export interface Health {
   status: 'ok';
   stage: string;
 }
+
+export interface CurrentUser {
+  id: string;
+  email?: string;
+  name?: string;
+  groups: string[];
+}

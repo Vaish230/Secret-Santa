@@ -1,0 +1,28 @@
+.sss-snowfall {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sss-snow-canvas { position:fixed; inset:0; z-index:1; display:block; pointer-events:none; }
+
+.sss-winterflake { position:fixed; z-index:1; color:rgba(255,255,255,.75); font-size:30px; text-shadow:0 1px 5px #78aeda; pointer-events:none; }
+.sss-winterflake-one { top:19%; left:5%; }
+.sss-winterflake-two { top:28%; right:6%; font-size:42px; }
+
+.sss-shell h1,
+.sss-shell h2,
+.sss-shell h3,
+.sss-shell h4,
+.sss-shell h5,
+.sss-shell h6 {
+  position: relative;
+  text-shadow: none;
+}
+
+.sss-hero-title-wrap { position: relative; width: fit-content; max-width: 100%; }
+.sss-hero-title-wrap h1 { position: relative; z-index: 1; }
+
+

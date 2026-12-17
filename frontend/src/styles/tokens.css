@@ -42,13 +42,7 @@
   --color-ink-400: #94a3b8;
 
   /* Gradients */
-  --bg-winter-page: linear-gradient(
-    180deg,
-    #08163a 0%,
-    #122b66 220px,
-    #dde9fc 560px,
-    #f3f7ff 100%
-  );
+  --bg-winter-page: linear-gradient(180deg, rgba(13, 37, 76, .18) 0%, rgba(40, 82, 133, .1) 42%, rgba(215, 236, 252, .2) 100%), url('/winter-cabin-background-panorama.jpg') center / cover no-repeat fixed;
   --bg-hero-gradient: linear-gradient(135deg, #071436 0%, #102a63 52%, #1d4494 100%);
   --bg-crimson-gradient: linear-gradient(135deg, #d1203d 0%, #a8142d 100%);
   --bg-ai-gradient: linear-gradient(135deg, #7c3aed 0%, #5b21b6 100%);
@@ -63,7 +57,7 @@
   --border-subtle: rgba(15, 23, 42, 0.08);
 
   /* Typography */
-  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 
   --text-xs: 0.75rem;

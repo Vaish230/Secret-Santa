@@ -1,31 +1,114 @@
 import { fileURLToPath } from 'node:url';
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
-import { HttpApi, HttpMethod } from 'aws-cdk-lib/aws-apigatewayv2';
+import { CorsHttpMethod, HttpApi, HttpMethod, HttpNoneAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import type { IUserPool, IUserPoolClient } from 'aws-cdk-lib/aws-cognito';
+import type { ITable } from 'aws-cdk-lib/aws-dynamodb';
+import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { Runtime } from 'aws-cdk-lib/aws-lambda';
 import { NodejsFunction, OutputFormat } from 'aws-cdk-lib/aws-lambda-nodejs';
 import type { Construct } from 'constructs';
 
 const root = (path: string) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
 
+interface ApiStackProps extends StackProps {
+  stage: string;
+  origin: string;
+  userPool: IUserPool;
+  userPoolClient: IUserPoolClient;
+  mainTable: ITable;
+}
+
 export class ApiStack extends Stack {
-  constructor(scope: Construct, id: string, props: StackProps & { stage: string; origin: string }) {
+  constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props);
-    const health = new NodejsFunction(this, 'Health', {
-      entry: root('backend/src/modules/health/health.handler.ts'),
+
+    const jwtAuthorizer = new HttpJwtAuthorizer(
+      'CognitoJwt',
+      `https://cognito-idp.${Stack.of(this).region}.amazonaws.com/${props.userPool.userPoolId}`,
+      { jwtAudience: [props.userPoolClient.userPoolClientId] },
+    );
+    const api = new HttpApi(this, 'Api', {
+      apiName: `sss-${props.stage}-api`,
+      defaultAuthorizer: jwtAuthorizer,
+      defaultAuthorizationScopes: ['aws.cognito.signin.user.admin'],
+      corsPreflight: {
+        allowOrigins: [props.origin],
+        allowHeaders: ['authorization', 'content-type'],
+        allowMethods: [CorsHttpMethod.GET, CorsHttpMethod.POST, CorsHttpMethod.PUT, CorsHttpMethod.PATCH, CorsHttpMethod.DELETE],
+        maxAge: Duration.hours(1),
+      },
+    });
+
+    const makeFunction = (name: string, entry: string) => new NodejsFunction(this, name, {
+      entry: root(entry),
       projectRoot: root(''),
       depsLockFilePath: root('package-lock.json'),
       runtime: Runtime.NODEJS_22_X,
       timeout: Duration.seconds(10),
-      environment: { STAGE: props.stage, ALLOWED_ORIGIN: props.origin },
+      memorySize: 256,
+      environment: {
+        STAGE: props.stage,
+        ALLOWED_ORIGIN: props.origin,
+        MAIN_TABLE_NAME: props.mainTable.tableName,
+        COGNITO_USER_POOL_ID: props.userPool.userPoolId,
+        COGNITO_CLIENT_ID: props.userPoolClient.userPoolClientId,
+      },
       bundling: { format: OutputFormat.ESM },
     });
-    const api = new HttpApi(this, 'Api', { corsPreflight: { allowOrigins: [props.origin] } });
+
+    const health = makeFunction('Health', 'backend/src/modules/health/health.handler.ts');
     api.addRoutes({
       path: '/health',
       methods: [HttpMethod.GET],
       integration: new HttpLambdaIntegration('HealthRoute', health),
+      authorizer: new HttpNoneAuthorizer(),
     });
+
+    const me = makeFunction('CurrentUser', 'backend/src/modules/auth/me.handler.ts');
+    me.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:GetItem'],
+      resources: [props.mainTable.tableArn],
+    }));
+    api.addRoutes({
+      path: '/me',
+      methods: [HttpMethod.GET],
+      integration: new HttpLambdaIntegration('CurrentUserRoute', me),
+    });
+
+    const organization = makeFunction('GetOrganization', 'backend/src/modules/organizations/get.handler.ts');
+    organization.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:GetItem'],
+      resources: [props.mainTable.tableArn],
+    }));
+    api.addRoutes({
+      path: '/orgs/{orgId}',
+      methods: [HttpMethod.GET],
+      integration: new HttpLambdaIntegration('GetOrganizationRoute', organization),
+    });
+
+    const event = makeFunction('GetEvent', 'backend/src/modules/events/get.handler.ts');
+    event.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:GetItem'],
+      resources: [props.mainTable.tableArn],
+    }));
+    api.addRoutes({
+      path: '/orgs/{orgId}/events/{eventId}',
+      methods: [HttpMethod.GET],
+      integration: new HttpLambdaIntegration('GetEventRoute', event),
+    });
+
+    const manageEvents = makeFunction('ManageEvents', 'backend/src/modules/events/manage.handler.ts');
+    manageEvents.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:Query'],
+      resources: [`${props.mainTable.tableArn}`, `${props.mainTable.tableArn}/index/*`],
+    }));
+    api.addRoutes({ path: '/orgs/{orgId}/events', methods: [HttpMethod.POST], integration: new HttpLambdaIntegration('CreateEventRoute', manageEvents) });
+    api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/manage', methods: [HttpMethod.GET, HttpMethod.PATCH, HttpMethod.DELETE], integration: new HttpLambdaIntegration('ManageEventRoute', manageEvents) });
+    api.addRoutes({ path: '/events/join', methods: [HttpMethod.POST], integration: new HttpLambdaIntegration('JoinEventRoute', manageEvents) });
+    api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/invite', methods: [HttpMethod.POST], integration: new HttpLambdaIntegration('CreateEventInviteRoute', manageEvents) });
+
     new CfnOutput(this, 'ApiUrl', { value: api.apiEndpoint });
   }
 }
