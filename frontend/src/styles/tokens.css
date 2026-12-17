@@ -1,0 +1,110 @@
+/* ==========================================================================
+   Secret Santa, Sorted — Winter Wonderland Design System Tokens
+   ========================================================================== */
+
+:root {
+  /* Brand & Festive Palette */
+  --color-navy-950: #071330;
+  --color-navy-900: #0d1f4b;
+  --color-navy-800: #152e6b;
+  --color-navy-700: #1d3f8a;
+  --color-royal-600: #2451b5;
+  --color-royal-500: #3b6fd8;
+
+  /* Snowy & Icy Neutrals */
+  --color-snow: #ffffff;
+  --color-ice-50: #f4f8ff;
+  --color-ice-100: #e7f0ff;
+  --color-ice-200: #cde0ff;
+  --color-ice-300: #a5c6fa;
+
+  /* Accents */
+  --color-crimson-600: #c81e3a;
+  --color-crimson-700: #a6162e;
+  --color-crimson-50: #fff1f3;
+
+  --color-ai-700: #5b21b6;
+  --color-ai-600: #6d28d9;
+  --color-ai-500: #7c3aed;
+  --color-ai-50: #f5f3ff;
+
+  --color-pine-600: #15803d;
+  --color-pine-50: #f0fdf4;
+
+  --color-gold-600: #b45309;
+  --color-gold-500: #d97706;
+  --color-gold-50: #fffbeb;
+
+  /* Ink / Text */
+  --color-ink-900: #0f172a;
+  --color-ink-700: #334155;
+  --color-ink-500: #64748b;
+  --color-ink-400: #94a3b8;
+
+  /* Gradients */
+  --bg-winter-page: linear-gradient(
+    180deg,
+    #08163a 0%,
+    #122b66 220px,
+    #dde9fc 560px,
+    #f3f7ff 100%
+  );
+  --bg-hero-gradient: linear-gradient(135deg, #071436 0%, #102a63 52%, #1d4494 100%);
+  --bg-crimson-gradient: linear-gradient(135deg, #d1203d 0%, #a8142d 100%);
+  --bg-ai-gradient: linear-gradient(135deg, #7c3aed 0%, #5b21b6 100%);
+  --bg-navy-gradient: linear-gradient(135deg, #132d6b 0%, #0b1c47 100%);
+
+  /* Glassmorphism & Card Surfaces */
+  --surface-glass: rgba(255, 255, 255, 0.9);
+  --surface-glass-strong: rgba(255, 255, 255, 0.96);
+  --surface-frost: rgba(244, 248, 255, 0.82);
+  --surface-dark-glass: rgba(13, 31, 75, 0.72);
+  --border-frost: rgba(165, 198, 250, 0.45);
+  --border-subtle: rgba(15, 23, 42, 0.08);
+
+  /* Typography */
+  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 2rem;
+  --text-4xl: 2.75rem;
+
+  /* Border Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
+
+  /* Shadows & Glows */
+  --shadow-sm: 0 2px 8px rgba(7, 19, 48, 0.06);
+  --shadow-card: 0 12px 32px rgba(7, 19, 48, 0.09), 0 2px 6px rgba(7, 19, 48, 0.04);
+  --shadow-card-hover: 0 18px 40px rgba(7, 19, 48, 0.14), 0 4px 12px rgba(7, 19, 48, 0.06);
+  --shadow-glow-red: 0 8px 22px rgba(200, 30, 58, 0.28);
+  --shadow-glow-ai: 0 8px 22px rgba(109, 40, 217, 0.28);
+  --shadow-glow-navy: 0 8px 22px rgba(13, 31, 75, 0.24);
+  --shadow-glow-ice: 0 0 0 4px rgba(165, 198, 250, 0.35);
+
+  /* Spacing */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  /* Layout */
+  --container-max: 1200px;
+  --nav-height: 68px;
+  --transition-fast: 160ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-smooth: 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}

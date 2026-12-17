@@ -1,0 +1,18 @@
+{
+  "name": "backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/local.ts",
+    "typecheck": "tsc",
+    "build": "esbuild src/modules/health/health.handler.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/health/index.mjs"
+  },
+  "dependencies": {
+    "@sss/shared": "^0.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.165"
+  }
+}
