@@ -1,5 +1,6 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import type { ApiResponse } from '@sss/shared';
+import type { ZodType } from 'zod';
 
 export class AppError extends Error {
   constructor(
@@ -9,6 +10,27 @@ export class AppError extends Error {
   ) {
     super(message);
   }
+}
+
+export function parseJsonBody<T>(event: APIGatewayProxyEventV2, schema: ZodType<T>): T {
+  const raw = event.body
+    ? event.isBase64Encoded
+      ? Buffer.from(event.body, 'base64').toString('utf8')
+      : event.body
+    : '';
+  if (!raw.trim()) throw new AppError(400, 'INVALID_REQUEST', 'Request body is required.');
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(raw);
+  } catch {
+    throw new AppError(400, 'INVALID_REQUEST', 'Request body must be valid JSON.');
+  }
+  const result = schema.safeParse(parsedJson);
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    throw new AppError(400, 'VALIDATION_ERROR', issue?.message ?? 'Invalid request payload.');
+  }
+  return result.data;
 }
 
 const reply = <T>(statusCode: number, body: ApiResponse<T>): APIGatewayProxyStructuredResultV2 => ({

@@ -11,6 +11,7 @@ import { GiftIdeasPage } from '../pages/GiftIdeasPage';
 import { HomePage } from '../pages/HomePage';
 import { LeaderboardPage } from '../pages/LeaderboardPage';
 import { MyEventsPage } from '../pages/MyEventsPage';
+import { OrganizationsPage } from '../pages/OrganizationsPage';
 import { ProfileSettingsPage } from '../pages/ProfileSettingsPage';
 import { RevealPartyPage } from '../pages/RevealPartyPage';
 import { SecretSantaRevealPage } from '../pages/SecretSantaRevealPage';
@@ -28,6 +29,7 @@ export const router = createBrowserRouter([
       { path: '/', element: <HomePage /> },
       { path: '/auth', element: <Suspense fallback={<div role="status" className="sss-card">Loading secure sign-in…</div>}><AuthPage /></Suspense> },
       { path: '/events/new', element: protect(<CreateJoinEventPage />) },
+      { path: '/organizations', element: protect(<OrganizationsPage />) },
       { path: '/events', element: protect(<MyEventsPage />) },
       { path: '/events/:eventId', element: protect(<EventDashboardPage />) },
       { path: '/events/:eventId/reveal', element: protect(<SecretSantaRevealPage />) },

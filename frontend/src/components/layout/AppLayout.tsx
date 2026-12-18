@@ -6,6 +6,7 @@ import { useAuth } from '../../auth/AuthContext';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home', end: true },
+  { to: '/organizations', label: 'Organisations', end: false },
   { to: '/events', label: 'My Events', end: false },
   { to: '/reveal-party', label: 'Reveal Party', end: false },
   { to: '/gift-ideas', label: 'Gift Ideas', end: false },

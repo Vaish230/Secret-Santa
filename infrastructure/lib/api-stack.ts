@@ -77,15 +77,56 @@ export class ApiStack extends Stack {
       integration: new HttpLambdaIntegration('CurrentUserRoute', me),
     });
 
-    const organization = makeFunction('GetOrganization', 'backend/src/modules/organizations/get.handler.ts');
-    organization.addToRolePolicy(new PolicyStatement({
-      actions: ['dynamodb:GetItem'],
+    const profile = makeFunction('Profile', 'backend/src/modules/profiles/profile.handler.ts');
+    profile.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:GetItem', 'dynamodb:UpdateItem'],
       resources: [props.mainTable.tableArn],
     }));
     api.addRoutes({
+      path: '/me/profile',
+      methods: [HttpMethod.GET, HttpMethod.PATCH, HttpMethod.PUT],
+      integration: new HttpLambdaIntegration('ProfileRoute', profile),
+    });
+
+    const organizations = makeFunction('Organizations', 'backend/src/modules/organizations/organizations.handler.ts');
+    organizations.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:Query'],
+      resources: [props.mainTable.tableArn, `${props.mainTable.tableArn}/index/*`],
+    }));
+    api.addRoutes({
+      path: '/orgs',
+      methods: [HttpMethod.GET, HttpMethod.POST],
+      integration: new HttpLambdaIntegration('OrganizationsRootRoute', organizations),
+    });
+    api.addRoutes({
+      path: '/orgs/invitations/accept',
+      methods: [HttpMethod.POST],
+      integration: new HttpLambdaIntegration('AcceptOrgInvitationRoute', organizations),
+    });
+    api.addRoutes({
       path: '/orgs/{orgId}',
+      methods: [HttpMethod.GET, HttpMethod.PATCH],
+      integration: new HttpLambdaIntegration('OrganizationRoute', organizations),
+    });
+    api.addRoutes({
+      path: '/orgs/{orgId}/members',
       methods: [HttpMethod.GET],
-      integration: new HttpLambdaIntegration('GetOrganizationRoute', organization),
+      integration: new HttpLambdaIntegration('OrganizationMembersRoute', organizations),
+    });
+    api.addRoutes({
+      path: '/orgs/{orgId}/members/{userId}',
+      methods: [HttpMethod.PATCH, HttpMethod.DELETE],
+      integration: new HttpLambdaIntegration('OrganizationMemberRoute', organizations),
+    });
+    api.addRoutes({
+      path: '/orgs/{orgId}/invitations',
+      methods: [HttpMethod.GET, HttpMethod.POST],
+      integration: new HttpLambdaIntegration('OrganizationInvitationsRoute', organizations),
+    });
+    api.addRoutes({
+      path: '/orgs/{orgId}/invitations/{inviteId}',
+      methods: [HttpMethod.DELETE],
+      integration: new HttpLambdaIntegration('OrganizationInvitationRoute', organizations),
     });
 
     const event = makeFunction('GetEvent', 'backend/src/modules/events/get.handler.ts');

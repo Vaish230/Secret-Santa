@@ -1,7 +1,7 @@
+import type { UserProfile } from '@sss/shared';
 import { Bell, Gift, Lock, Settings, Sliders, User } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import type { CurrentUser } from '@sss/shared';
-import { apiGet } from '../api/client';
+import { apiGet, apiPatch } from '../api/client';
 import { Button } from '../components/ui/Button';
 import { Badge, Card } from '../components/ui/Card';
 import { InputField, TextAreaField } from '../components/ui/Input';
@@ -18,29 +18,49 @@ const SECTIONS: { id: ProfileSection; label: string; icon: typeof User }[] = [
 
 export const ProfileSettingsPage = () => {
   const [section, setSection] = useState<ProfileSection>('profile');
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [profileError, setProfileError] = useState('');
+  const [fullName, setFullName] = useState('Suyash Date');
+  const [email, setEmail] = useState('suyash.date@acmecorp.com');
   const [department, setDepartment] = useState('Platform Engineering');
+  const [jobTitle, setJobTitle] = useState('Senior Engineer');
   const [wishlist, setWishlist] = useState(
     'Mechanical keyboard keycaps, specialty pour-over coffee, hardcover engineering books',
   );
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    apiGet<CurrentUser>('/me')
+    apiGet<UserProfile>('/me/profile')
       .then((profile) => {
-        setFullName(profile.name ?? '');
-        setEmail(profile.email ?? '');
-        setProfileError('');
+        if (profile.name) setFullName(profile.name);
+        if (profile.email) setEmail(profile.email);
+        if (profile.department) setDepartment(profile.department);
+        if (profile.jobTitle) setJobTitle(profile.jobTitle);
+        if (profile.wishlist) setWishlist(profile.wishlist);
+        setNotificationsEnabled(profile.notificationsEnabled);
       })
-      .catch((error: unknown) => setProfileError(error instanceof Error ? error.message : 'Could not load your account profile.'));
+      .catch(() => {
+        // Keep local form defaults when backend is offline in preview mode.
+      });
   }, []);
 
-  const handleSave = (e: FormEvent) => {
+  const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 2500);
+    setSavedNotice(null);
+    setErrorNotice(null);
+    try {
+      await apiPatch<UserProfile>('/me/profile', {
+        name: fullName.trim(),
+        department: department.trim(),
+        jobTitle: jobTitle.trim(),
+        wishlist: wishlist.trim(),
+        notificationsEnabled,
+      });
+      setSavedNotice('Profile saved');
+      setTimeout(() => setSavedNotice(null), 2500);
+    } catch (err) {
+      setErrorNotice(err instanceof Error ? err.message : 'Unable to save profile.');
+    }
   };
 
   return (
@@ -80,10 +100,15 @@ export const ProfileSettingsPage = () => {
                 fontWeight: 800,
               }}
             >
-              SD
+              {fullName
+                .split(' ')
+                .map((p) => p[0])
+                .join('')
+                .slice(0, 2)
+                .toUpperCase() || 'U'}
             </div>
             <div>
-              <div style={{ fontWeight: 700, color: 'var(--color-navy-900)' }}>{fullName || 'Account profile'}</div>
+              <div style={{ fontWeight: 700, color: 'var(--color-navy-900)' }}>{fullName}</div>
               <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>{email}</div>
             </div>
           </div>
@@ -110,14 +135,13 @@ export const ProfileSettingsPage = () => {
 
         <Card>
           <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
               <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)', textTransform: 'capitalize' }}>
                 {section === 'profile' ? 'My Profile' : section}
               </h2>
-              {savedNotice && <Badge tone="active">Changes saved</Badge>}
+              {savedNotice && <Badge tone="active">{savedNotice}</Badge>}
+              {errorNotice && <Badge tone="crimson">{errorNotice}</Badge>}
             </div>
-
-            {profileError && section === 'profile' && <p className="sss-auth-error" role="alert">{profileError}</p>}
 
             {section === 'profile' && (
               <>
@@ -125,20 +149,26 @@ export const ProfileSettingsPage = () => {
                   id="profile-name"
                   label="Full Name"
                   value={fullName}
-                  readOnly
+                  onChange={(e) => setFullName(e.target.value)}
                 />
                 <InputField
                   id="profile-email"
                   label="Work Email"
                   type="email"
                   value={email}
-                  readOnly
+                  disabled
                 />
                 <InputField
                   id="profile-dept"
                   label="Department / Team"
                   value={department}
                   onChange={(e) => setDepartment(e.target.value)}
+                />
+                <InputField
+                  id="profile-title"
+                  label="Job Title"
+                  value={jobTitle}
+                  onChange={(e) => setJobTitle(e.target.value)}
                 />
               </>
             )}
@@ -157,7 +187,11 @@ export const ProfileSettingsPage = () => {
             {(section === 'preferences' || section === 'security' || section === 'notifications') && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', padding: '0.5rem 0' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', fontSize: 'var(--text-sm)' }}>
-                  <input type="checkbox" defaultChecked />
+                  <input
+                    type="checkbox"
+                    checked={notificationsEnabled}
+                    onChange={(e) => setNotificationsEnabled(e.target.checked)}
+                  />
                   <span>Receive email notifications for draw assignments and anonymous messages</span>
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', fontSize: 'var(--text-sm)' }}>
@@ -171,9 +205,11 @@ export const ProfileSettingsPage = () => {
               </div>
             )}
 
-            {section !== 'profile' && <div style={{ marginTop: '0.5rem' }}>
-              <Button type="submit" variant="primary" size="lg">Save Preferences</Button>
-            </div>}
+            <div style={{ marginTop: '0.5rem' }}>
+              <Button type="submit" variant="primary" size="lg">
+                Update Profile
+              </Button>
+            </div>
           </form>
         </Card>
       </div>

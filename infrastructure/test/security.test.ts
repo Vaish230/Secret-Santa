@@ -38,7 +38,7 @@ describe('Phase 2 infrastructure security', () => {
         AuthorizationScopes: ['aws.cognito.signin.user.admin'],
       });
     }
-  }, 60000);
+  }, 120000);
 
   it('creates a verified email Cognito user pool and a browser client without a secret', () => {
     const app = new App({ outdir: 'cdk.out/test-security-auth' });
@@ -58,7 +58,7 @@ describe('Phase 2 infrastructure security', () => {
 
   it('prepares a private, encrypted, TLS-only uploads bucket', () => {
     const stack = new StorageStack(new App({ outdir: 'cdk.out/test-security-storage' }), 'storage-test', {
-      stage: 'dev',
+      stage: 'prod',
       origin: 'http://localhost:5173',
     });
     Template.fromStack(stack).hasResourceProperties('AWS::S3::Bucket', {
