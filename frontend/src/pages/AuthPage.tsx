@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { confirmResetPassword, confirmSignUp, resetPassword, signIn, signUp } from 'aws-amplify/auth';
 import { Gift, LockKeyhole, Mail, Sparkles } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router';
+import { authConfigError, localTestMode, requireAuthConfiguration } from '../auth/config';
+import { fetchLocalAccounts, signInLocalAccount, type LocalAccountOption } from '../auth/local-session';
 import { useAuth } from '../auth/AuthContext';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -20,7 +21,10 @@ export const AuthPage = () => {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const { refresh, configured, status } = useAuth();
+  const [localAccounts, setLocalAccounts] = useState<LocalAccountOption[]>([]);
+  const [localAccountId, setLocalAccountId] = useState('organizer');
+  const [localAccountError, setLocalAccountError] = useState('');
+  const { refresh, configured, authError, status } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const requestedPath = (location.state as { from?: unknown } | null)?.from;
@@ -32,17 +36,41 @@ export const AuthPage = () => {
     if (status === 'authenticated' && mode === 'signIn') navigate(returnTo, { replace: true });
   }, [status, mode, navigate, returnTo]);
 
+  useEffect(() => {
+    if (!localTestMode) return;
+    let active = true;
+    fetchLocalAccounts().then((accounts) => {
+      if (!active) return;
+      setLocalAccounts(accounts);
+      setLocalAccountId((current) => accounts.some((account) => account.accountId === current) ? current : accounts[0]?.accountId ?? '');
+    }).catch((loadError: unknown) => {
+      if (active) setLocalAccountError(loadError instanceof Error ? loadError.message : 'Unable to load local test accounts.');
+    });
+    return () => { active = false; };
+  }, []);
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      if (!configured) throw new Error('Authentication is not configured yet. Deploy the auth stack and add its Cognito values to frontend/.env.');
+      if (localTestMode) {
+        await signInLocalAccount(localAccountId);
+        const authenticatedUser = await refresh();
+        if (!authenticatedUser) throw new Error('The local test session could not be restored. Try selecting an account again.');
+        navigate(returnTo, { replace: true });
+        return;
+      }
+      requireAuthConfiguration();
+      const { confirmResetPassword, confirmSignUp, resetPassword, signIn, signUp } = await import('aws-amplify/auth');
       if (mode === 'signIn') {
         const result = await signIn({ username: email.trim(), password });
         if (result.isSignedIn) {
-          await refresh();
+          const authenticatedUser = await refresh();
+          if (!authenticatedUser) {
+            throw new Error('Sign-in completed, but the session could not be restored. Please try again.');
+          }
           navigate(returnTo, { replace: true });
         } else if (result.nextStep.signInStep === 'CONFIRM_SIGN_UP') {
           setMode('verify');
@@ -103,6 +131,9 @@ export const AuthPage = () => {
         : mode === 'reset' ? 'Choose a new password'
           : 'Welcome back';
   const passwordLabel = mode === 'reset' ? 'New password' : 'Password';
+  const configurationError = configured
+    ? null
+    : authConfigError ?? 'Authentication is not configured. Add Cognito values from the deployed auth stack to frontend/.env.';
 
   return (
     <div className="sss-animate-in sss-auth-page">
@@ -122,11 +153,26 @@ export const AuthPage = () => {
           </div>
         </div>
 
-        {!configured && <p className="sss-auth-message" role="status">Add Cognito values from the deployed auth stack to frontend/.env to enable authentication.</p>}
-        {error && <p className="sss-auth-error" role="alert">{error}</p>}
+        {configurationError && <p className="sss-auth-error" role="alert">{configurationError}</p>}
+        {configured && authError && <p className="sss-auth-error" role="alert">Could not restore your sign-in session: {authError}</p>}
+        {error && error !== configurationError && <p className="sss-auth-error" role="alert">{error}</p>}
         {notice && <p className="sss-auth-message" role="status">{notice}</p>}
 
+        {localTestMode && <p role="status" style={{ marginBottom: '1rem', padding: '0.75rem 1rem', borderRadius: 12, background: '#fff7d6', color: '#704c00', fontWeight: 700 }}>
+          Local Testing Mode — changes stay in this local test database.
+        </p>}
+        {localTestMode && localAccountError && <p className="sss-auth-error" role="alert">{localAccountError}</p>}
+
         <form className="sss-auth-form" onSubmit={submit}>
+          {localTestMode ? <>
+            <label className="sss-label" htmlFor="local-test-account">Choose a local test account</label>
+            <select id="local-test-account" className="sss-select" value={localAccountId} onChange={(event) => setLocalAccountId(event.target.value)} disabled={busy || localAccounts.length === 0}>
+              {localAccounts.map((account) => <option key={account.accountId} value={account.accountId}>{account.name} — {account.email}</option>)}
+            </select>
+            <Button className="sss-auth-submit" type="submit" variant="primary" size="lg" disabled={busy || localAccounts.length === 0}>
+              <Mail size={17} />{busy ? 'Please wait…' : 'Sign in locally'}
+            </Button>
+          </> : <>
           {mode === 'signUp' && <InputField id="auth-name" label="Full name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} required />}
           {mode !== 'reset' && <InputField id="auth-email" label="Email address" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />}
           {(mode === 'verify' || mode === 'reset') && <InputField id="auth-code" label="Email verification code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} required />}
@@ -135,9 +181,10 @@ export const AuthPage = () => {
             <Mail size={17} />
             {busy ? 'Please wait…' : mode === 'signIn' ? 'Sign in' : mode === 'signUp' ? 'Create account' : mode === 'verify' ? 'Verify email' : mode === 'forgot' ? 'Send reset code' : 'Update password'}
           </Button>
+          </>}
         </form>
 
-        <div className="sss-auth-links">
+        {!localTestMode && <div className="sss-auth-links">
           {mode === 'signIn' && <>
             <button type="button" onClick={() => { setMode('signUp'); setNotice(''); setError(''); }}>Create account</button>
             <span>·</span>
@@ -145,7 +192,7 @@ export const AuthPage = () => {
           </>}
           {mode === 'signUp' && <button type="button" onClick={() => { setMode('signIn'); setNotice(''); setError(''); }}>Already have an account? Sign in</button>}
           {(mode === 'verify' || mode === 'reset' || mode === 'forgot') && <button type="button" onClick={() => { setMode('signIn'); setNotice(''); setError(''); }}>Back to sign in</button>}
-        </div>
+        </div>}
       </Card>
     </div>
   );

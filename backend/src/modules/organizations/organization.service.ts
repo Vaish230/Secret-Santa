@@ -155,23 +155,10 @@ export class OrganizationService {
     const target = await this.repository.getMembership(orgId, targetUserId);
     if (!target) throw new AppError(404, 'NOT_FOUND', 'Organisation member not found.');
 
-    if (
-      target.role === 'organisation-administrator' &&
-      input.role !== 'organisation-administrator'
-    ) {
-      const members = await this.repository.listMembers(orgId);
-      const adminCount = members.filter((m) => m.role === 'organisation-administrator').length;
-      if (adminCount <= 1) {
-        throw new AppError(
-          409,
-          'LAST_ADMIN',
-          'Cannot demote the last organisation administrator.',
-        );
-      }
-    }
-
     const updated: OrganizationMember = { ...target, role: input.role };
-    await this.repository.upsertMember(updated);
+    const result = await this.repository.changeMemberRoleAtomically(updated, target.role);
+    if (result === 'last-admin') throw new AppError(409, 'LAST_ADMIN', 'Cannot demote the last organisation administrator.');
+    if (result === 'conflict') throw new AppError(409, 'MEMBER_CHANGED', 'The member changed during this request. Refresh and try again.');
     return updated;
   }
 
@@ -182,19 +169,9 @@ export class OrganizationService {
     const target = await this.repository.getMembership(orgId, targetUserId);
     if (!target) throw new AppError(404, 'NOT_FOUND', 'Organisation member not found.');
 
-    if (target.role === 'organisation-administrator') {
-      const members = await this.repository.listMembers(orgId);
-      const adminCount = members.filter((m) => m.role === 'organisation-administrator').length;
-      if (adminCount <= 1) {
-        throw new AppError(
-          409,
-          'LAST_ADMIN',
-          'Cannot remove the last organisation administrator.',
-        );
-      }
-    }
-
-    await this.repository.deleteMember(orgId, targetUserId);
+    const result = await this.repository.removeMemberAtomically(orgId, targetUserId, target.role);
+    if (result === 'last-admin') throw new AppError(409, 'LAST_ADMIN', 'Cannot remove the last organisation administrator.');
+    if (result === 'conflict') throw new AppError(409, 'MEMBER_CHANGED', 'The member changed during this request. Refresh and try again.');
     return { removed: true };
   }
 
@@ -275,8 +252,8 @@ export class OrganizationService {
       role: invite.role,
       joinedAt: new Date().toISOString(),
     };
-    await this.repository.upsertMember(member);
-    await this.repository.updateInvitationStatus(input.orgId, input.inviteId, 'ACCEPTED');
+    const result = await this.repository.acceptInvitationAtomically(invite, member);
+    if (result === 'conflict') throw new AppError(409, 'INVITATION_CHANGED', 'This invitation was accepted, revoked, or changed by another request.');
     return member;
   }
 }

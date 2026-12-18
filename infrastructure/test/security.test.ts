@@ -1,6 +1,6 @@
 import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
-import { it, describe } from 'vitest';
+import { it, describe, expect } from 'vitest';
 import { AuthStack } from '../lib/auth-stack';
 import { ApiStack } from '../lib/api-stack';
 import { DataStack } from '../lib/data-stack';
@@ -17,6 +17,7 @@ describe('Phase 2 infrastructure security', () => {
       userPool: auth.userPool,
       userPoolClient: auth.userPoolClient,
       mainTable: data.mainTable,
+      vaultTable: data.vaultTable,
     });
     const template = Template.fromStack(api);
 
@@ -31,13 +32,34 @@ describe('Phase 2 infrastructure security', () => {
       RouteKey: 'GET /health',
       AuthorizationType: 'NONE',
     });
-    for (const route of ['GET /me', 'GET /orgs/{orgId}', 'GET /orgs/{orgId}/events/{eventId}']) {
+    for (const route of [
+      'GET /me',
+      'GET /orgs/{orgId}',
+      'GET /orgs/{orgId}/events',
+      'GET /orgs/{orgId}/events/{eventId}',
+      'GET /orgs/{orgId}/events/{eventId}/participants',
+      'PATCH /orgs/{orgId}/events/{eventId}/participants/me',
+      'DELETE /orgs/{orgId}/events/{eventId}/participants/{userId}',
+      'GET /orgs/{orgId}/events/{eventId}/questionnaire/{scope}',
+      'PUT /orgs/{orgId}/events/{eventId}/questionnaire/{scope}',
+    ]) {
       template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
         RouteKey: route,
         AuthorizationType: 'JWT',
         AuthorizationScopes: ['aws.cognito.signin.user.admin'],
       });
     }
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Environment: { Variables: { VAULT_TABLE_NAME: Match.anyValue() } },
+    });
+    const vaultStatements = Object.values(template.findResources('AWS::IAM::Policy'))
+      .flatMap((policy) => policy.Properties.PolicyDocument.Statement)
+      .filter((statement) => JSON.stringify(statement.Resource).includes('Vault'));
+    const vaultActions = vaultStatements.flatMap((statement) => Array.isArray(statement.Action) ? statement.Action : [statement.Action]);
+    expect(vaultActions).toEqual(expect.arrayContaining([
+      'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:DeleteItem', 'dynamodb:TransactWriteItems',
+    ]));
+    expect(vaultActions).not.toEqual(expect.arrayContaining(['dynamodb:Scan', 'dynamodb:Query', 'dynamodb:UpdateItem']));
   }, 120000);
 
   it('creates a verified email Cognito user pool and a browser client without a secret', () => {

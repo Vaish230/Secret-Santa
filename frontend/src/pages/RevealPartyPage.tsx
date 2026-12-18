@@ -36,7 +36,7 @@ export const RevealPartyPage = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
             <h1 className="sss-page-title">
               <PartyPopper size={27} />
-              <span>AI Reveal Party Mode</span>
+              <span>Reveal Party</span>
             </h1>
             <Badge tone="ai">Interactive Host Assistant</Badge>
           </div>

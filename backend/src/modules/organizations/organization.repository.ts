@@ -43,6 +43,9 @@ export interface OrganizationRepository {
     inviteId: string,
     status: OrganizationInvitation['status'],
   ): Promise<void>;
+  changeMemberRoleAtomically(member: OrganizationMember, previousRole: OrganizationRole): Promise<'updated' | 'last-admin' | 'conflict'>;
+  removeMemberAtomically(orgId: string, userId: string, previousRole: OrganizationRole): Promise<'removed' | 'last-admin' | 'conflict'>;
+  acceptInvitationAtomically(invite: OrganizationInvitation, member: OrganizationMember): Promise<'accepted' | 'conflict'>;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
@@ -162,6 +165,7 @@ export class DynamoOrganizationRepository implements OrganizationRepository {
                 ...(org.description ? { description: org.description } : {}),
                 status: org.status,
                 settings: org.settings,
+                adminCount: 1,
                 createdAt: org.createdAt,
               },
               ConditionExpression: 'attribute_not_exists(PK)',
@@ -358,5 +362,162 @@ export class DynamoOrganizationRepository implements OrganizationRepository {
         ExpressionAttributeValues: { ':status': status },
       }),
     );
+  }
+
+  private async ensureAdminCount(orgId: string): Promise<number> {
+    const current = await dynamo.send(new GetCommand({
+      TableName: this.tableName,
+      Key: { PK: `ORG#${orgId}`, SK: 'META' },
+      ConsistentRead: true,
+    }));
+    if (!current.Item) throw new Error('Organisation disappeared while changing its membership.');
+    if (typeof current.Item.adminCount === 'number') return current.Item.adminCount;
+    let count = 0;
+    let exclusiveStartKey: Record<string, unknown> | undefined;
+    do {
+      const membershipResult = await dynamo.send(new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+        ExpressionAttributeValues: { ':pk': `ORG#${orgId}`, ':prefix': 'MEMBER#' },
+        ConsistentRead: true,
+        ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {}),
+      }));
+      count += (membershipResult.Items ?? []).filter((item) => item.role === 'organisation-administrator').length;
+      exclusiveStartKey = membershipResult.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (exclusiveStartKey);
+    try {
+      await dynamo.send(new UpdateCommand({
+        TableName: this.tableName,
+        Key: { PK: `ORG#${orgId}`, SK: 'META' },
+        UpdateExpression: 'SET adminCount = :count',
+        ConditionExpression: 'attribute_exists(PK) AND attribute_not_exists(adminCount)',
+        ExpressionAttributeValues: { ':count': count },
+      }));
+      return count;
+    } catch (error) {
+      if (error instanceof Error && error.name === 'ConditionalCheckFailedException') {
+        const latest = await dynamo.send(new GetCommand({ TableName: this.tableName, Key: { PK: `ORG#${orgId}`, SK: 'META' }, ConsistentRead: true }));
+        if (typeof latest.Item?.adminCount === 'number') return latest.Item.adminCount;
+      }
+      throw error;
+    }
+  }
+
+  async changeMemberRoleAtomically(member: OrganizationMember, previousRole: OrganizationRole): Promise<'updated' | 'last-admin' | 'conflict'> {
+    const delta = Number(member.role === 'organisation-administrator') - Number(previousRole === 'organisation-administrator');
+    if (delta < 0) {
+      const count = await this.ensureAdminCount(member.orgId);
+      if (count <= 1) return 'last-admin';
+    } else if (delta > 0) {
+      await this.ensureAdminCount(member.orgId);
+    }
+    const actions = [];
+    if (delta !== 0) actions.push({ Update: {
+      TableName: this.tableName,
+      Key: { PK: `ORG#${member.orgId}`, SK: 'META' },
+      UpdateExpression: 'ADD adminCount :delta',
+      ConditionExpression: delta < 0 ? 'adminCount > :one' : 'attribute_exists(PK)',
+      ExpressionAttributeValues: { ':delta': delta, ...(delta < 0 ? { ':one': 1 } : {}) },
+    } });
+    actions.push({ Put: {
+      TableName: this.tableName,
+      Item: {
+        PK: `ORG#${member.orgId}`, SK: `MEMBER#${member.userId}`,
+        GSI1PK: `USER#${member.userId}`, GSI1SK: `ORG#${member.orgId}`,
+        entityType: 'ORG_MEMBER', orgId: member.orgId, userId: member.userId,
+        ...(member.email ? { email: member.email } : {}), ...(member.name ? { name: member.name } : {}),
+        ...(member.department ? { department: member.department } : {}), role: member.role, joinedAt: member.joinedAt,
+      },
+      ConditionExpression: '#role = :previousRole',
+      ExpressionAttributeNames: { '#role': 'role' },
+      ExpressionAttributeValues: { ':previousRole': previousRole },
+    } });
+    try {
+      await dynamo.send(new TransactWriteCommand({ TransactItems: actions }));
+      return 'updated';
+    } catch (error) {
+      if (error instanceof Error && (error.name === 'TransactionCanceledException' || error.name === 'ConditionalCheckFailedException')) {
+        if (delta < 0) {
+          const latest = await dynamo.send(new GetCommand({ TableName: this.tableName, Key: { PK: `ORG#${member.orgId}`, SK: 'META' }, ConsistentRead: true }));
+          if (latest.Item?.adminCount === 1) return 'last-admin';
+        }
+        return 'conflict';
+      }
+      throw error;
+    }
+  }
+
+  async removeMemberAtomically(orgId: string, userId: string, previousRole: OrganizationRole): Promise<'removed' | 'last-admin' | 'conflict'> {
+    if (previousRole === 'organisation-administrator') {
+      const count = await this.ensureAdminCount(orgId);
+      if (count <= 1) return 'last-admin';
+    }
+    const actions = [];
+    if (previousRole === 'organisation-administrator') actions.push({ Update: {
+      TableName: this.tableName,
+      Key: { PK: `ORG#${orgId}`, SK: 'META' },
+      UpdateExpression: 'ADD adminCount :delta',
+      ConditionExpression: 'adminCount > :one',
+      ExpressionAttributeValues: { ':delta': -1, ':one': 1 },
+    } });
+    actions.push({ Delete: {
+      TableName: this.tableName,
+      Key: { PK: `ORG#${orgId}`, SK: `MEMBER#${userId}` },
+      ConditionExpression: '#role = :previousRole',
+      ExpressionAttributeNames: { '#role': 'role' },
+      ExpressionAttributeValues: { ':previousRole': previousRole },
+    } });
+    try {
+      await dynamo.send(new TransactWriteCommand({ TransactItems: actions }));
+      return 'removed';
+    } catch (error) {
+      if (error instanceof Error && (error.name === 'TransactionCanceledException' || error.name === 'ConditionalCheckFailedException')) {
+        if (previousRole === 'organisation-administrator') {
+          const latest = await dynamo.send(new GetCommand({ TableName: this.tableName, Key: { PK: `ORG#${orgId}`, SK: 'META' }, ConsistentRead: true }));
+          if (latest.Item?.adminCount === 1) return 'last-admin';
+        }
+        return 'conflict';
+      }
+      throw error;
+    }
+  }
+
+  async acceptInvitationAtomically(invite: OrganizationInvitation, member: OrganizationMember): Promise<'accepted' | 'conflict'> {
+    if (member.role === 'organisation-administrator') await this.ensureAdminCount(member.orgId);
+    const inviteUpdate = { Update: {
+      TableName: this.tableName,
+      Key: { PK: `ORG#${invite.orgId}`, SK: `INVITE#${invite.id}` },
+      UpdateExpression: 'SET #status = :accepted',
+      ConditionExpression: '#status = :pending AND expiresAt > :now',
+      ExpressionAttributeNames: { '#status': 'status' },
+      ExpressionAttributeValues: { ':accepted': 'ACCEPTED', ':pending': 'PENDING', ':now': Math.floor(Date.now() / 1000) },
+    } };
+    const memberPut = { Put: {
+      TableName: this.tableName,
+      Item: {
+        PK: `ORG#${member.orgId}`, SK: `MEMBER#${member.userId}`,
+        GSI1PK: `USER#${member.userId}`, GSI1SK: `ORG#${member.orgId}`,
+        entityType: 'ORG_MEMBER', orgId: member.orgId, userId: member.userId,
+        ...(member.email ? { email: member.email } : {}), ...(member.name ? { name: member.name } : {}),
+        role: member.role, joinedAt: member.joinedAt,
+      },
+      ConditionExpression: 'attribute_not_exists(PK)',
+    } };
+    const actions = [];
+    if (member.role === 'organisation-administrator') actions.push({ Update: {
+      TableName: this.tableName,
+      Key: { PK: `ORG#${member.orgId}`, SK: 'META' },
+      UpdateExpression: 'ADD adminCount :one',
+      ConditionExpression: 'attribute_exists(PK)',
+      ExpressionAttributeValues: { ':one': 1 },
+    } });
+    actions.push(memberPut, inviteUpdate);
+    try {
+      await dynamo.send(new TransactWriteCommand({ TransactItems: actions }));
+      return 'accepted';
+    } catch (error) {
+      if (error instanceof Error && (error.name === 'TransactionCanceledException' || error.name === 'ConditionalCheckFailedException')) return 'conflict';
+      throw error;
+    }
   }
 }

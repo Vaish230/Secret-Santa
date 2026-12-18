@@ -26,4 +26,5 @@ new ApiStack(app, `sss-${stage}-api`, {
   userPool: auth.userPool,
   userPoolClient: auth.userPoolClient,
   mainTable: data.mainTable,
+  vaultTable: data.vaultTable,
 });

@@ -18,6 +18,7 @@ interface ApiStackProps extends StackProps {
   userPool: IUserPool;
   userPoolClient: IUserPoolClient;
   mainTable: ITable;
+  vaultTable: ITable;
 }
 
 export class ApiStack extends Stack {
@@ -41,7 +42,7 @@ export class ApiStack extends Stack {
       },
     });
 
-    const makeFunction = (name: string, entry: string) => new NodejsFunction(this, name, {
+    const makeFunction = (name: string, entry: string, extraEnvironment: Record<string, string> = {}) => new NodejsFunction(this, name, {
       entry: root(entry),
       projectRoot: root(''),
       depsLockFilePath: root('package-lock.json'),
@@ -54,6 +55,7 @@ export class ApiStack extends Stack {
         MAIN_TABLE_NAME: props.mainTable.tableName,
         COGNITO_USER_POOL_ID: props.userPool.userPoolId,
         COGNITO_CLIENT_ID: props.userPoolClient.userPoolClientId,
+        ...extraEnvironment,
       },
       bundling: { format: OutputFormat.ESM },
     });
@@ -131,7 +133,7 @@ export class ApiStack extends Stack {
 
     const event = makeFunction('GetEvent', 'backend/src/modules/events/get.handler.ts');
     event.addToRolePolicy(new PolicyStatement({
-      actions: ['dynamodb:GetItem'],
+      actions: ['dynamodb:GetItem', 'dynamodb:Query'],
       resources: [props.mainTable.tableArn],
     }));
     api.addRoutes({
@@ -140,15 +142,57 @@ export class ApiStack extends Stack {
       integration: new HttpLambdaIntegration('GetEventRoute', event),
     });
 
-    const manageEvents = makeFunction('ManageEvents', 'backend/src/modules/events/manage.handler.ts');
+    const manageEvents = makeFunction('ManageEvents', 'backend/src/modules/events/manage.handler.ts', {
+      VAULT_TABLE_NAME: props.vaultTable.tableName,
+    });
     manageEvents.addToRolePolicy(new PolicyStatement({
       actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:Query'],
       resources: [`${props.mainTable.tableArn}`, `${props.mainTable.tableArn}/index/*`],
     }));
-    api.addRoutes({ path: '/orgs/{orgId}/events', methods: [HttpMethod.POST], integration: new HttpLambdaIntegration('CreateEventRoute', manageEvents) });
+    manageEvents.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:Query'],
+      resources: [props.vaultTable.tableArn],
+    }));
+    api.addRoutes({ path: '/orgs/{orgId}/events', methods: [HttpMethod.GET, HttpMethod.POST], integration: new HttpLambdaIntegration('ListCreateEventsRoute', manageEvents) });
     api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/manage', methods: [HttpMethod.GET, HttpMethod.PATCH, HttpMethod.DELETE], integration: new HttpLambdaIntegration('ManageEventRoute', manageEvents) });
     api.addRoutes({ path: '/events/join', methods: [HttpMethod.POST], integration: new HttpLambdaIntegration('JoinEventRoute', manageEvents) });
     api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/invite', methods: [HttpMethod.POST], integration: new HttpLambdaIntegration('CreateEventInviteRoute', manageEvents) });
+
+    const participants = makeFunction('EventParticipants', 'backend/src/modules/events/participants.handler.ts', {
+      VAULT_TABLE_NAME: props.vaultTable.tableName,
+    });
+    participants.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'],
+      resources: [props.mainTable.tableArn],
+    }));
+    participants.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:DeleteItem'],
+      resources: [props.vaultTable.tableArn],
+    }));
+    participants.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:TransactWriteItems'],
+      resources: [props.mainTable.tableArn, props.vaultTable.tableArn],
+    }));
+    api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/participants', methods: [HttpMethod.GET], integration: new HttpLambdaIntegration('ListEventParticipantsRoute', participants) });
+    api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/participants/me', methods: [HttpMethod.GET, HttpMethod.PATCH], integration: new HttpLambdaIntegration('OwnEventParticipantRoute', participants) });
+    api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/participants/{userId}', methods: [HttpMethod.DELETE], integration: new HttpLambdaIntegration('RemoveEventParticipantRoute', participants) });
+
+    const questionnaire = makeFunction('EventQuestionnaire', 'backend/src/modules/events/questionnaire.handler.ts', {
+      VAULT_TABLE_NAME: props.vaultTable.tableName,
+    });
+    questionnaire.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:GetItem', 'dynamodb:UpdateItem'],
+      resources: [props.mainTable.tableArn],
+    }));
+    questionnaire.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:GetItem', 'dynamodb:PutItem'],
+      resources: [props.vaultTable.tableArn],
+    }));
+    questionnaire.addToRolePolicy(new PolicyStatement({
+      actions: ['dynamodb:TransactWriteItems'],
+      resources: [props.mainTable.tableArn, props.vaultTable.tableArn],
+    }));
+    api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/questionnaire/{scope}', methods: [HttpMethod.GET, HttpMethod.PUT], integration: new HttpLambdaIntegration('EventQuestionnaireRoute', questionnaire) });
 
     new CfnOutput(this, 'ApiUrl', { value: api.apiEndpoint });
   }

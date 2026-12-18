@@ -14,30 +14,26 @@ const FEATURES = [
   {
     icon: Target,
     tone: 'navy' as const,
-    title: 'Intelligent Matching',
-    description:
-      'Conflict-free derangement draws with department, manager, and pair exclusions built in.',
+    title: 'Secret Santa Events',
+    description: 'Create an exchange for your office, friends, or family and set a budget that works for everyone.',
   },
   {
     icon: ShieldCheck,
     tone: 'active' as const,
-    title: 'Privacy by Design',
-    description:
-      'Role-scoped visibility ensures organizers never see assignments unless explicitly permitted.',
+    title: 'Private Gift Preferences',
+    description: 'Share the gift ideas and details that will help your group choose thoughtful presents.',
   },
   {
     icon: Sparkles,
     tone: 'ai' as const,
-    title: 'AI Gift Recommendations',
-    description:
-      'Curated, budget-aligned gift suggestions tailored to colleague wishlists and preferences.',
+    title: 'Gift Inspiration',
+    description: 'Explore ideas and find a thoughtful surprise for the person you are shopping for.',
   },
   {
     icon: MessageSquareLock,
     tone: 'crimson' as const,
-    title: 'Anonymous Communication',
-    description:
-      'Coordinate delivery details or clarify wishlist sizes through encrypted, identity-masked chat.',
+    title: 'Celebrate Together',
+    description: 'Keep event details and participants together as your group gets ready to exchange gifts.',
   },
 ];
 

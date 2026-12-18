@@ -4,6 +4,54 @@ Requires Node 22+ and npm.
 
 ## Run locally
 
+### Local Testing Mode (no AWS required)
+
+Local Testing Mode runs the existing API handlers against a persistent JSON database and uses
+server-issued local tokens. It is intended only for local development; the backend requires both
+`STAGE=local` and `LOCAL_TEST_MODE=1`, and the frontend also requires Vite development mode plus
+`VITE_LOCAL_TEST_MODE=1` on `localhost` or `127.0.0.1`.
+
+In one PowerShell terminal, start the API:
+
+```powershell
+$env:STAGE = 'local'
+$env:LOCAL_TEST_MODE = '1'
+npm run dev:api
+```
+
+In a second PowerShell terminal, start the web app:
+
+```powershell
+$env:VITE_LOCAL_TEST_MODE = '1'
+$env:VITE_API_URL = 'http://127.0.0.1:3001'
+npm run dev:web
+```
+
+Open `http://localhost:5173/auth`. Select one of the server-provided accounts and choose **Sign in
+locally**. No email or password is used. The seeded accounts are:
+
+| Role | Account |
+| --- | --- |
+| Organiser | `organizer@test.local` |
+| Participant 1 | `participant1@test.local` |
+| Participant 2 | `participant2@test.local` |
+
+The database is stored at `.local-data/secret-santa.json` and is ignored by Git. The seed includes a
+demo organisation, an open event, a participant, and invitations for exercising the existing
+organisation and event workflows. Use the in-app sign-out control to return to the account selector
+and switch users. Local tokens last one hour and are invalidated when the API process restarts.
+
+Stop the API server, then reset only the local test database and reseed the demo data with:
+
+```powershell
+npm run local:reset
+```
+
+### Cognito-backed local development
+
+To use the real Cognito flow instead, leave `VITE_LOCAL_TEST_MODE` unset and configure the Cognito
+values in the frontend and backend environment files as described below.
+
 ```powershell
 npm ci
 Copy-Item backend/.env.example backend/.env

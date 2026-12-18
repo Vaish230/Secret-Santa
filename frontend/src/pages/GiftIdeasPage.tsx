@@ -53,7 +53,7 @@ export const GiftIdeasPage = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
             <h1 className="sss-page-title">
               <Sparkles size={27} />
-              <span>AI Gift Ideas</span>
+              <span>Gift Ideas</span>
             </h1>
             <Badge tone="ai">AI-Curated</Badge>
           </div>

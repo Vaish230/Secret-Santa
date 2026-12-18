@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { authConfigured } from './config';
+import { authConfigError, authConfigured, localTestMode, requireAuthConfiguration } from './config';
+import { restoreLocalSession, signOutLocalSession } from './local-session';
+import { getCurrentAccessToken } from './token';
 
 export interface AuthUser {
   userId: string;
@@ -14,7 +16,8 @@ interface AuthContextValue {
   status: AuthStatus;
   user: AuthUser | null;
   configured: boolean;
-  refresh: () => Promise<void>;
+  authError: string | null;
+  refresh: () => Promise<AuthUser | null>;
   getAccessToken: () => Promise<string | undefined>;
   logout: () => Promise<void>;
 }
@@ -22,26 +25,72 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [status, setStatus] = useState<AuthStatus>(authConfigured ? 'loading' : 'unauthenticated');
+  const [status, setStatus] = useState<AuthStatus>(localTestMode || authConfigured ? 'loading' : 'unauthenticated');
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [authError, setAuthError] = useState<string | null>(localTestMode ? null : authConfigError ?? null);
 
   const refresh = useCallback(async () => {
-    if (!authConfigured) {
-      return;
-    }
-    try {
-      const { fetchAuthSession, getCurrentUser } = await import('aws-amplify/auth');
-      const session = await fetchAuthSession();
-      if (!session.tokens?.idToken) throw new Error('No active session.');
-      const current = await getCurrentUser();
-      const claims = session.tokens?.idToken?.payload;
-      const email = typeof claims?.email === 'string' ? claims.email : current.signInDetails?.loginId;
-      const name = typeof claims?.name === 'string' ? claims.name : undefined;
-      setUser({ userId: current.userId, username: current.username, ...(email ? { email } : {}), ...(name ? { name } : {}) });
+    if (localTestMode) {
+      const localUser = await restoreLocalSession();
+      if (!localUser) {
+        setUser(null);
+        setStatus('unauthenticated');
+        setAuthError(null);
+        return null;
+      }
+      const restoredUser = { ...localUser };
+      setUser(restoredUser);
       setStatus('authenticated');
-    } catch {
+      setAuthError(null);
+      return restoredUser;
+    }
+    if (!authConfigured) {
       setUser(null);
       setStatus('unauthenticated');
+      setAuthError(authConfigError ?? 'Authentication is not configured.');
+      return null;
+    }
+    try {
+      requireAuthConfiguration();
+      const { fetchAuthSession, getCurrentUser } = await import('aws-amplify/auth');
+      const session = await fetchAuthSession();
+      const idToken = session.tokens?.idToken;
+      const accessToken = session.tokens?.accessToken;
+      const accessTokenValue = accessToken?.toString();
+      const accessTokenExpiresAt = accessToken?.payload.exp;
+      const hasValidAccessToken =
+        Boolean(accessTokenValue) &&
+        typeof accessTokenExpiresAt === 'number' &&
+        accessTokenExpiresAt > Date.now() / 1000;
+      if (!idToken || !hasValidAccessToken) {
+        setUser(null);
+        setStatus('unauthenticated');
+        setAuthError(
+          idToken || accessToken
+            ? 'Your session does not have a valid access token. Please sign in again.'
+            : null,
+        );
+        return null;
+      }
+      const current = await getCurrentUser();
+      const claims = idToken.payload;
+      const email = typeof claims?.email === 'string' ? claims.email : current.signInDetails?.loginId;
+      const name = typeof claims?.name === 'string' ? claims.name : undefined;
+      const restoredUser = {
+        userId: current.userId,
+        username: current.username,
+        ...(email ? { email } : {}),
+        ...(name ? { name } : {}),
+      };
+      setUser(restoredUser);
+      setStatus('authenticated');
+      setAuthError(null);
+      return restoredUser;
+    } catch (error) {
+      setUser(null);
+      setStatus('unauthenticated');
+      setAuthError(error instanceof Error ? error.message : 'Could not restore your sign-in session.');
+      return null;
     }
   }, []);
 
@@ -51,22 +100,31 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, [refresh]);
 
   const getAccessToken = useCallback(async () => {
-    if (!authConfigured) return undefined;
-    const { fetchAuthSession } = await import('aws-amplify/auth');
-    const session = await fetchAuthSession();
-    return session.tokens?.accessToken?.toString();
+    return getCurrentAccessToken();
   }, []);
 
   const logout = useCallback(async () => {
-    if (authConfigured) {
+    if (localTestMode) {
+      await signOutLocalSession();
+    } else if (authConfigured) {
+      requireAuthConfiguration();
       const { signOut } = await import('aws-amplify/auth');
       await signOut();
     }
     setUser(null);
     setStatus('unauthenticated');
+    setAuthError(null);
   }, []);
 
-  const value = useMemo(() => ({ status, user, configured: authConfigured, refresh, getAccessToken, logout }), [status, user, refresh, getAccessToken, logout]);
+  const value = useMemo(() => ({
+    status,
+    user,
+    configured: localTestMode || authConfigured,
+    authError,
+    refresh,
+    getAccessToken,
+    logout,
+  }), [status, user, authError, refresh, getAccessToken, logout]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 

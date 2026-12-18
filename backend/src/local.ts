@@ -1,19 +1,24 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { APIGatewayProxyEventV2 } from 'aws-lambda';
+import type { JWTPayload } from 'jose';
 import { loadEnv } from './config/env';
 import { verifyRemoteCognitoAccessToken } from './modules/auth/jwt';
+import { LOCAL_TEST_ACCOUNTS, localTestAccount } from './modules/auth/local-accounts';
+import { assertLocalTestingConfiguration, LocalTokenService } from './modules/auth/local-token';
 import { handler as meHandler } from './modules/auth/me.handler';
 import { handler as eventHandler } from './modules/events/get.handler';
+import { handler as manageEventsHandler } from './modules/events/manage.handler';
+import { handler as participantsHandler } from './modules/events/participants.handler';
+import { handler as questionnaireHandler } from './modules/events/questionnaire.handler';
 import { handler as healthHandler } from './modules/health/health.handler';
 import { handler as organizationsHandler } from './modules/organizations/organizations.handler';
 import { handler as profileHandler } from './modules/profiles/profile.handler';
+import { AppError } from './shared/http';
 
-try {
-  process.loadEnvFile();
-} catch {
-  // .env is optional. Protected routes stay closed until Cognito is configured.
-}
 const env = loadEnv();
+const localTestMode = env.LOCAL_TEST_MODE === '1';
+if (localTestMode) assertLocalTestingConfiguration(env.STAGE, env.LOCAL_TEST_MODE, process.env.NODE_ENV);
+const localTokens = localTestMode ? new LocalTokenService() : undefined;
 const localDevOrigins = new Set([
   'http://localhost:5173',
   'http://localhost:5174',
@@ -27,10 +32,23 @@ const sendJson = (res: ServerResponse, status: number, body: unknown) => {
 const pathValue = (match: RegExpMatchArray | null, index: number) =>
   decodeURIComponent(match?.[index] ?? '');
 
+const MAX_BODY_BYTES = 1024 * 1024;
 const readBody = (req: IncomingMessage): Promise<string | undefined> =>
   new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    let size = 0;
+    let tooLarge = false;
+    req.on('data', (chunk: Buffer) => {
+      if (tooLarge) return;
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        tooLarge = true;
+        reject(new AppError(413, 'PAYLOAD_TOO_LARGE', `Request body must be ${MAX_BODY_BYTES} bytes or smaller.`));
+        req.resume();
+        return;
+      }
+      chunks.push(chunk);
+    });
     req.on('end', () => resolve(chunks.length ? Buffer.concat(chunks).toString('utf8') : undefined));
     req.on('error', reject);
   });
@@ -42,12 +60,16 @@ const authenticate = async (req: IncomingMessage) => {
   const clientId = env.COGNITO_CLIENT_ID;
   const region = env.AWS_REGION ?? poolId?.split('_')[0];
   const token = match?.[1];
+  if (localTestMode) {
+    if (!token || !localTokens) throw new Error('unauthorized');
+    return localTokens.verify(token);
+  }
   if (!token || !poolId || !clientId || !region) throw new Error('unauthorized');
   const issuer = `https://cognito-idp.${region}.amazonaws.com/${poolId}`;
   return verifyRemoteCognitoAccessToken(token, { issuer, clientId });
 };
 
-createServer(async (req, res) => {
+const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   const requestOrigin = req.headers.origin;
   const allowedOrigin =
     env.STAGE === 'local' &&
@@ -66,6 +88,31 @@ createServer(async (req, res) => {
 
   const method = req.method ?? 'GET';
   const url = new URL(req.url ?? '/', 'http://localhost');
+  const isLocalAccounts = method === 'GET' && url.pathname === '/__local/auth/accounts';
+  const isLocalSignIn = method === 'POST' && url.pathname === '/__local/auth/sign-in';
+  const isLocalSession = method === 'GET' && url.pathname === '/__local/auth/session';
+  const isLocalSignOut = method === 'POST' && url.pathname === '/__local/auth/sign-out';
+  if (url.pathname.startsWith('/__local/') && !localTestMode) {
+    sendJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: 'Route not found.' } });
+    return;
+  }
+  if (isLocalAccounts) {
+    sendJson(res, 200, { ok: true, data: { accounts: LOCAL_TEST_ACCOUNTS.map(({ accountId, email, name }) => ({ accountId, email, name })) } });
+    return;
+  }
+  if (isLocalSignIn) {
+    const raw = await readBody(req);
+    let body: unknown;
+    try { body = JSON.parse(raw ?? ''); } catch { throw new AppError(400, 'INVALID_REQUEST', 'Request body must be valid JSON.'); }
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => key !== 'accountId')) {
+      throw new AppError(400, 'INVALID_REQUEST', 'Choose one of the predefined local test accounts.');
+    }
+    const account = localTestAccount((body as { accountId?: unknown }).accountId);
+    if (!account || !localTokens) throw new AppError(400, 'INVALID_LOCAL_ACCOUNT', 'Choose one of the predefined local test accounts.');
+    const token = await localTokens.issue(account);
+    sendJson(res, 200, { ok: true, data: { token, user: { userId: account.userId, username: account.email, email: account.email, name: account.name } } });
+    return;
+  }
   if (method === 'GET' && url.pathname === '/health') {
     const result = await healthHandler({} as APIGatewayProxyEventV2);
     res.writeHead(result.statusCode ?? 200, result.headers as Record<string, string>).end(result.body);
@@ -73,6 +120,12 @@ createServer(async (req, res) => {
   }
 
   const eventMatch = url.pathname.match(/^\/orgs\/([^/]+)\/events\/([^/]+)$/);
+  const manageEventMatch = url.pathname.match(/^\/orgs\/([^/]+)\/events\/([^/]+)\/manage$/);
+  const participantsMatch = url.pathname.match(/^\/orgs\/([^/]+)\/events\/([^/]+)\/participants(?:\/([^/]+))?$/);
+  const questionnaireMatch = url.pathname.match(/^\/orgs\/([^/]+)\/events\/([^/]+)\/questionnaire\/(definition|me)$/);
+  const eventInviteMatch = url.pathname.match(/^\/orgs\/([^/]+)\/events\/([^/]+)\/invite$/);
+  const eventCollectionMatch = url.pathname.match(/^\/orgs\/([^/]+)\/events$/);
+  const eventJoin = url.pathname === '/events/join';
   const orgMemberMatch = url.pathname.match(/^\/orgs\/([^/]+)\/members\/([^/]+)$/);
   const orgInviteMatch = url.pathname.match(/^\/orgs\/([^/]+)\/invitations\/([^/]+)$/);
   const orgSubMatch = url.pathname.match(/^\/orgs\/([^/]+)(?:\/(members|invitations))?$/);
@@ -81,11 +134,13 @@ createServer(async (req, res) => {
   const isMe = url.pathname === '/me';
 
   const protectedPath =
-    isMe || isProfile || isOrgsRoot || Boolean(orgMemberMatch || orgInviteMatch || orgSubMatch || eventMatch);
+    isMe || isProfile || isOrgsRoot || isLocalSession || isLocalSignOut || Boolean(orgMemberMatch || orgInviteMatch || orgSubMatch || eventMatch || manageEventMatch || participantsMatch || questionnaireMatch || eventInviteMatch || eventCollectionMatch || eventJoin);
   if (!protectedPath) {
     sendJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: 'Route not found.' } });
     return;
   }
+
+  const body = await readBody(req);
 
   let claims: Record<string, unknown>;
   try {
@@ -95,8 +150,30 @@ createServer(async (req, res) => {
     return;
   }
 
-  const body = await readBody(req);
-  const pathParameters = eventMatch
+  if (isLocalSession) {
+    const email = typeof claims.email === 'string' ? claims.email : '';
+    sendJson(res, 200, { ok: true, data: { user: {
+      userId: String(claims.sub), username: email, ...(email ? { email } : {}), ...(typeof claims.name === 'string' ? { name: claims.name } : {}),
+    } } });
+    return;
+  }
+  if (isLocalSignOut) {
+    localTokens?.revoke(claims as JWTPayload);
+    sendJson(res, 200, { ok: true, data: { signedOut: true } });
+    return;
+  }
+
+  const pathParameters = questionnaireMatch
+    ? { orgId: pathValue(questionnaireMatch, 1), eventId: pathValue(questionnaireMatch, 2), scope: pathValue(questionnaireMatch, 3) }
+    : participantsMatch
+      ? { orgId: pathValue(participantsMatch, 1), eventId: pathValue(participantsMatch, 2), ...(participantsMatch[3] ? { userId: pathValue(participantsMatch, 3) } : {}) }
+    : manageEventMatch
+    ? { orgId: pathValue(manageEventMatch, 1), eventId: pathValue(manageEventMatch, 2) }
+    : eventInviteMatch
+      ? { orgId: pathValue(eventInviteMatch, 1), eventId: pathValue(eventInviteMatch, 2) }
+      : eventCollectionMatch
+        ? { orgId: pathValue(eventCollectionMatch, 1) }
+        : eventMatch
     ? { orgId: pathValue(eventMatch, 1), eventId: pathValue(eventMatch, 2) }
     : orgMemberMatch
       ? { orgId: pathValue(orgMemberMatch, 1), userId: pathValue(orgMemberMatch, 2) }
@@ -104,7 +181,7 @@ createServer(async (req, res) => {
         ? { orgId: pathValue(orgInviteMatch, 1), inviteId: pathValue(orgInviteMatch, 2) }
         : orgSubMatch
           ? { orgId: pathValue(orgSubMatch, 1) }
-          : null;
+      : null;
 
   const event = {
     rawPath: url.pathname,
@@ -123,10 +200,29 @@ createServer(async (req, res) => {
     ? meHandler
     : isProfile
       ? profileHandler
-      : eventMatch
+      : questionnaireMatch
+        ? questionnaireHandler
+        : participantsMatch
+          ? participantsHandler
+      : manageEventMatch || eventInviteMatch || eventCollectionMatch || eventJoin
+        ? manageEventsHandler
+        : eventMatch
         ? eventHandler
         : organizationsHandler;
 
   const result = await routeHandler(event);
   res.writeHead(result.statusCode ?? 200, result.headers as Record<string, string>).end(result.body);
-}).listen(env.PORT, () => console.log(`API on http://localhost:${env.PORT}`));
+};
+
+export const createLocalServer = (): Server => createServer((req, res) => {
+  void handleRequest(req, res).catch((error: unknown) => {
+    const appError = error instanceof AppError ? error : undefined;
+    if (!(error instanceof AppError)) console.error(JSON.stringify({ level: 'error', name: error instanceof Error ? error.name : 'Unknown' }));
+    sendJson(res, appError?.status ?? 500, {
+      ok: false,
+      error: { code: appError?.code ?? 'INTERNAL', message: appError?.message ?? 'Something went wrong.' },
+    });
+  });
+});
+
+export const startLocalServer = () => createLocalServer().listen(env.PORT, '127.0.0.1', () => console.log(`API on http://127.0.0.1:${env.PORT}`));

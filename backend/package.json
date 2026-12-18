@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/local.ts",
+    "dev": "tsx watch src/local-entry.ts",
+    "local:reset": "tsx src/local-reset.ts",
     "typecheck": "tsc",
     "build": "esbuild src/modules/health/health.handler.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/health/index.mjs"
   },

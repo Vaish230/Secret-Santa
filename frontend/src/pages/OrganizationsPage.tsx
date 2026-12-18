@@ -24,6 +24,10 @@ import { EmptyState, ErrorState, LoadingState } from '../components/ui/StateDisp
 
 type OrgTab = 'members' | 'invitations' | 'settings';
 
+const roleLabel = (role: string) => role === 'organisation-administrator'
+  ? 'Group Admin'
+  : role === 'event-organizer' ? 'Host' : role === 'participant' ? 'Participant' : role;
+
 export const OrganizationsPage = () => {
   const [orgs, setOrgs] = useState<OrganizationSummary[]>([]);
   const [selectedOrgId, setSelectedOrgId] = useState<string>('');
@@ -86,7 +90,7 @@ export const OrganizationsPage = () => {
       })
       .catch((err) => {
         if (!active) return;
-        setError(err instanceof Error ? err.message : 'Unable to load organisations.');
+        setError(err instanceof Error ? err.message : 'Unable to load groups.');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -112,7 +116,7 @@ export const OrganizationsPage = () => {
         if (active && inviteList) setInvitations(inviteList);
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load organisation details.');
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load group details.');
       });
     return () => {
       active = false;
@@ -132,9 +136,9 @@ export const OrganizationsPage = () => {
       setSelectedOrgId(created.id);
       setNewOrgName('');
       setNewOrgDesc('');
-      setNotice(`Organisation "${created.name}" created.`);
+      setNotice(`Group "${created.name}" created.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create organisation.');
+      setError(err instanceof Error ? err.message : 'Failed to create group.');
     }
   };
 
@@ -149,7 +153,7 @@ export const OrganizationsPage = () => {
       });
       setAcceptOrgId('');
       setAcceptInviteId('');
-      setNotice('Invitation accepted. Loading your organisations…');
+      setNotice('Invitation accepted. Loading your groups…');
       await refreshOrganizations();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to accept invitation.');
@@ -195,7 +199,7 @@ export const OrganizationsPage = () => {
     try {
       await apiDelete(`/orgs/${selectedOrg.id}/members/${userId}`);
       setMembers((prev) => prev.filter((m) => m.userId !== userId));
-      setNotice('Member removed from organisation.');
+      setNotice('Member removed from group.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove member.');
     }
@@ -230,7 +234,7 @@ export const OrganizationsPage = () => {
         },
       });
       setOrgs((prev) => prev.map((o) => (o.id === updated.id ? { ...updated, role: o.role } : o)));
-      setNotice('Organisation settings updated.');
+      setNotice('Group settings updated.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update settings.');
     }
@@ -242,10 +246,10 @@ export const OrganizationsPage = () => {
         <div>
           <h1 className="sss-page-title">
             <Building2 size={27} />
-            <span>Organisations</span>
+            <span>Groups</span>
           </h1>
           <p className="sss-page-subtitle">
-            Manage company workspaces, member roles, invitations, and tenant-isolated settings.
+            Create a group for your company, friends, or family and invite everyone to take part.
           </p>
         </div>
       </div>
@@ -263,13 +267,13 @@ export const OrganizationsPage = () => {
       <div className="sss-grid-2" style={{ alignItems: 'start' }}>
         <Card>
           <h2 style={{ fontSize: 'var(--text-lg)', color: 'var(--color-navy-900)', marginBottom: '0.9rem' }}>
-            Create Organisation
+            Create Group
           </h2>
           <form onSubmit={handleCreateOrg} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             <InputField
               id="new-org-name"
-              label="Organisation Name"
-              placeholder="Acme Corp — Engineering"
+              label="Group Name"
+              placeholder="Office team, Friends, or Family"
               value={newOrgName}
               onChange={(e) => setNewOrgName(e.target.value)}
               required
@@ -284,20 +288,20 @@ export const OrganizationsPage = () => {
             />
             <Button type="submit" variant="primary">
               <Plus size={16} />
-              <span>Create Organisation</span>
+              <span>Create Group</span>
             </Button>
           </form>
         </Card>
 
         <Card>
           <h2 style={{ fontSize: 'var(--text-lg)', color: 'var(--color-navy-900)', marginBottom: '0.9rem' }}>
-            Accept Organisation Invitation
+            Accept Group Invitation
           </h2>
           <form onSubmit={handleAcceptInvite} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             <InputField
               id="accept-org-id"
-              label="Organisation ID"
-              placeholder="org_..."
+              label="Group ID"
+              placeholder="Enter the group ID from your invitation"
               value={acceptOrgId}
               onChange={(e) => setAcceptOrgId(e.target.value)}
               required
@@ -319,11 +323,11 @@ export const OrganizationsPage = () => {
       </div>
 
       {loading ? (
-        <LoadingState label="Loading your organisations…" />
+        <LoadingState label="Loading your groups…" />
       ) : orgs.length === 0 ? (
         <EmptyState
-          title="No organisations yet"
-          description="Create an organisation above or accept an invitation from your administrator."
+          title="No groups yet"
+          description="Create a group for your office, friends, or family, or accept an invitation to join one."
         />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -351,14 +355,14 @@ export const OrganizationsPage = () => {
                   <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)' }}>
                     {selectedOrg.name}
                   </h2>
-                  <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>
-                    ID: {selectedOrg.id} · Currency: {selectedOrg.settings.defaultBudgetCurrency}
-                  </p>
+                    <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>
+                      Budget currency: {selectedOrg.settings.defaultBudgetCurrency}
+                    </p>
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   {selectedOrg.role && (
                     <Badge tone="navy">
-                      <Shield size={12} /> {selectedOrg.role}
+                      <Shield size={12} /> {roleLabel(selectedOrg.role)}
                     </Badge>
                   )}
                   <Badge tone={selectedOrg.status === 'ACTIVE' ? 'active' : 'gold'}>
@@ -431,9 +435,9 @@ export const OrganizationsPage = () => {
                                 void handleRoleChange(member.userId, e.target.value as OrganizationRole)
                               }
                             >
-                              <option value="organisation-administrator">organisation-administrator</option>
-                              <option value="event-organizer">event-organizer</option>
-                              <option value="participant">participant</option>
+                              <option value="organisation-administrator">Group Admin</option>
+                              <option value="event-organizer">Host</option>
+                              <option value="participant">Participant</option>
                             </select>
                             <Button
                               size="sm"
@@ -445,7 +449,7 @@ export const OrganizationsPage = () => {
                             </Button>
                           </>
                         ) : (
-                          <Badge tone="navy">{member.role}</Badge>
+                          <Badge tone="navy">{roleLabel(member.role)}</Badge>
                         )}
                       </div>
                     </div>
@@ -462,9 +466,9 @@ export const OrganizationsPage = () => {
                     <div style={{ flex: 1, minWidth: 220 }}>
                       <InputField
                         id="invite-email"
-                        label="Colleague Email"
+                        label="Member Email"
                         type="email"
-                        placeholder="colleague@company.com"
+                        placeholder="friend@example.com"
                         value={inviteEmail}
                         onChange={(e) => setInviteEmail(e.target.value)}
                         required
@@ -478,8 +482,8 @@ export const OrganizationsPage = () => {
                         onChange={(e) => setInviteRole(e.target.value as OrganizationRole)}
                       >
                         <option value="participant">Participant</option>
-                        <option value="event-organizer">Event Organizer</option>
-                        <option value="organisation-administrator">Organisation Administrator</option>
+                        <option value="event-organizer">Host</option>
+                        <option value="organisation-administrator">Group Admin</option>
                       </SelectField>
                     </div>
                     <Button type="submit" variant="primary">
@@ -503,7 +507,7 @@ export const OrganizationsPage = () => {
                         <div>
                           <div style={{ fontWeight: 600 }}>{inv.email}</div>
                           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>
-                            ID: {inv.id} · Role: {inv.role}
+                            Role: {roleLabel(inv.role)}
                           </div>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -528,7 +532,7 @@ export const OrganizationsPage = () => {
                 <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
                   <InputField
                     id="org-edit-name"
-                    label="Organisation Name"
+                    label="Group Name"
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
                     required
@@ -554,11 +558,11 @@ export const OrganizationsPage = () => {
                       checked={requireApproval}
                       onChange={(e) => setRequireApproval(e.target.checked)}
                     />
-                    <span>Require administrator approval before publishing new events</span>
+                    <span>Require Group Admin approval before publishing new events</span>
                   </label>
                   <div>
                     <Button type="submit" variant="primary">
-                      Save Organisation Settings
+                      Save Group Settings
                     </Button>
                   </div>
                 </form>

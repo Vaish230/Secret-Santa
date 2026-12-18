@@ -98,7 +98,7 @@ export function canPerform(
     case 'event-organizer':
       if (action === 'organisation:read' || action === 'event:create') return true;
       return (action === 'event:read' || action === 'event:manage') &&
-        resource?.event?.ownerUserId === principal.userId;
+        (resource?.event?.ownerUserId === principal.userId || (action === 'event:read' && resource?.participant === true));
     case 'participant':
       return action === 'organisation:read' ||
         (action === 'event:read' && resource?.participant === true);

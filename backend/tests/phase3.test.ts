@@ -45,6 +45,16 @@ class InMemoryOrgRepo implements OrganizationRepository {
   private readonly orgs = new Map<string, OrganizationSummary>();
   private readonly members = new Map<string, OrganizationMember>();
   private readonly invites = new Map<string, OrganizationInvitation>();
+  private membershipLock: Promise<void> = Promise.resolve();
+
+  private async exclusive<T>(operation: () => Promise<T> | T): Promise<T> {
+    let release!: () => void;
+    const turn = new Promise<void>((resolve) => { release = resolve; });
+    const previous = this.membershipLock;
+    this.membershipLock = previous.then(() => turn);
+    await previous;
+    try { return await operation(); } finally { release(); }
+  }
 
   private memberKey(orgId: string, userId: string) {
     return `${orgId}#${userId}`;
@@ -124,6 +134,38 @@ class InMemoryOrgRepo implements OrganizationRepository {
   ) {
     const existing = this.invites.get(this.inviteKey(orgId, inviteId));
     if (existing) this.invites.set(this.inviteKey(orgId, inviteId), { ...existing, status });
+  }
+
+  async changeMemberRoleAtomically(member: OrganizationMember, previousRole: OrganizationMember['role']) {
+    return this.exclusive(async () => {
+      const current = await this.getMembership(member.orgId, member.userId);
+      if (!current || current.role !== previousRole) return 'conflict' as const;
+      if (previousRole === 'organisation-administrator' && member.role !== previousRole &&
+        (await this.listMembers(member.orgId)).filter((item) => item.role === previousRole).length <= 1) return 'last-admin' as const;
+      this.members.set(this.memberKey(member.orgId, member.userId), member);
+      return 'updated' as const;
+    });
+  }
+
+  async removeMemberAtomically(orgId: string, userId: string, previousRole: OrganizationMember['role']) {
+    return this.exclusive(async () => {
+      const current = await this.getMembership(orgId, userId);
+      if (!current || current.role !== previousRole) return 'conflict' as const;
+      if (previousRole === 'organisation-administrator' &&
+        (await this.listMembers(orgId)).filter((item) => item.role === previousRole).length <= 1) return 'last-admin' as const;
+      this.members.delete(this.memberKey(orgId, userId));
+      return 'removed' as const;
+    });
+  }
+
+  async acceptInvitationAtomically(invite: OrganizationInvitation, member: OrganizationMember) {
+    return this.exclusive(async () => {
+      const current = await this.getInvitation(invite.orgId, invite.id);
+      if (!current || current.status !== 'PENDING' || await this.getMembership(member.orgId, member.userId)) return 'conflict' as const;
+      this.members.set(this.memberKey(member.orgId, member.userId), member);
+      this.invites.set(this.inviteKey(invite.orgId, invite.id), { ...current, status: 'ACCEPTED' });
+      return 'accepted' as const;
+    });
   }
 }
 
@@ -218,5 +260,27 @@ describe('Phase 3: Profiles & Organisations', () => {
     });
     expect(updatedOrg.name).toBe('Acme Engineering & Product');
     expect(updatedOrg.settings.allowSelfJoinByDomain).toBe(true);
+  });
+
+  it('serializes concurrent administrator demotion and removal so one administrator remains', async () => {
+    const repository = new InMemoryOrgRepo();
+    const service = new OrganizationService(repository);
+    const org = await service.createOrganization(adminUser, { name: 'Concurrent Admins' });
+    const invite = await service.createInvitation(adminUser, org.id, {
+      email: 'colleague@acme.com', role: 'organisation-administrator',
+    });
+    await service.acceptInvitation(colleagueUser, { orgId: org.id, inviteId: invite.id });
+
+    const outcomes = await Promise.allSettled([
+      service.updateMemberRole(adminUser, org.id, adminUser.userId, { role: 'participant' }),
+      service.removeMember(colleagueUser, org.id, adminUser.userId),
+    ]);
+    const successful = outcomes.filter((outcome) => outcome.status === 'fulfilled');
+    const rejected = outcomes.filter((outcome) => outcome.status === 'rejected');
+    expect(successful).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]).toMatchObject({ reason: { status: 409 } });
+    expect(['LAST_ADMIN', 'MEMBER_CHANGED']).toContain((rejected[0] as PromiseRejectedResult).reason.code);
+    expect((await repository.listMembers(org.id)).filter((member) => member.role === 'organisation-administrator')).toHaveLength(1);
   });
 });
