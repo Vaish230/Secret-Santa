@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Gift, LockKeyhole, Mail, Sparkles } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router';
 import { authConfigError, localTestMode, requireAuthConfiguration } from '../auth/config';
+import { createCognitoSignUpUsername } from '../auth/cognito-username';
 import { fetchLocalAccounts, signInLocalAccount, type LocalAccountOption } from '../auth/local-session';
 import { useAuth } from '../auth/AuthContext';
 import { Button } from '../components/ui/Button';
@@ -16,6 +17,7 @@ export const AuthPage = () => {
   const [mode, setMode] = useState<AuthMode>('signIn');
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
+  const [cognitoSignUpUsername, setCognitoSignUpUsername] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [notice, setNotice] = useState('');
@@ -73,6 +75,7 @@ export const AuthPage = () => {
           }
           navigate(returnTo, { replace: true });
         } else if (result.nextStep.signInStep === 'CONFIRM_SIGN_UP') {
+          setCognitoSignUpUsername(email.trim());
           setMode('verify');
           setNotice('Verify your email with the code we sent, then sign in.');
         } else if (result.nextStep.signInStep === 'RESET_PASSWORD') {
@@ -82,21 +85,25 @@ export const AuthPage = () => {
           setNotice(`Additional sign-in step required: ${result.nextStep.signInStep.replaceAll('_', ' ').toLowerCase()}.`);
         }
       } else if (mode === 'signUp') {
+        const username = createCognitoSignUpUsername();
         const result = await signUp({
-          username: email.trim(),
+          username,
           password,
           options: { userAttributes: { email: email.trim(), name: name.trim() } },
         });
         if (result.nextStep.signUpStep === 'CONFIRM_SIGN_UP') {
+          setCognitoSignUpUsername(username);
           setMode('verify');
           setNotice('Enter the verification code sent to your email.');
         } else {
+          setCognitoSignUpUsername('');
           setMode('signIn');
           setNotice('Account created. Sign in to continue.');
         }
       } else if (mode === 'verify') {
-        await confirmSignUp({ username: email.trim(), confirmationCode: code.trim() });
+        await confirmSignUp({ username: cognitoSignUpUsername || email.trim(), confirmationCode: code.trim() });
         setMode('signIn');
+        setCognitoSignUpUsername('');
         setCode('');
         setNotice('Email verified. You can sign in now.');
       } else if (mode === 'forgot') {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assertLocalTestingConfiguration } from '../modules/auth/local-token';
 
 const schema = z.object({
   STAGE: z.string().default('local'),
@@ -10,6 +11,17 @@ const schema = z.object({
   COGNITO_CLIENT_ID: z.string().min(1).optional(),
   AWS_REGION: z.string().min(1).optional(),
   LOCAL_TEST_MODE: z.enum(['0', '1']).default('0'),
+  LOCAL_COGNITO_AUTH: z.enum(['0', '1']).default('0'),
+  LOCAL_DATA_FILE: z.string().min(1).optional(),
 });
 
-export const loadEnv = () => schema.parse(process.env);
+export const loadEnv = () => {
+  const env = schema.parse(process.env);
+  if (env.LOCAL_COGNITO_AUTH === '1') {
+    assertLocalTestingConfiguration(env.STAGE, env.LOCAL_TEST_MODE, process.env.NODE_ENV);
+    if (!env.COGNITO_USER_POOL_ID || !env.COGNITO_CLIENT_ID) {
+      throw new Error('LOCAL_COGNITO_AUTH requires Cognito pool and client IDs.');
+    }
+  }
+  return env;
+};

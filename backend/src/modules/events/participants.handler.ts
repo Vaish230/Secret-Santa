@@ -2,7 +2,7 @@ import type { APIGatewayProxyEventV2 } from 'aws-lambda';
 import { z } from 'zod';
 import { AppError, handle, parseJsonBody } from '../../shared/http';
 import { principalFromEvent } from '../auth/identity';
-import { getEventRecord, mainTable, requireEventManager, requireEventParticipant, vaultTable } from './event-access';
+import { canManageEvent, getEventRecord, mainTable, requireEventManager, requireEventParticipant, vaultTable } from './event-access';
 import { DynamoParticipantRepository } from './participant.repository';
 import { ParticipantService } from './participant.service';
 
@@ -17,8 +17,9 @@ export const handleParticipants = async (event: APIGatewayProxyEventV2): Promise
   const service = new ParticipantService(new DynamoParticipantRepository(mainTable(), method === 'DELETE' ? vaultTable() : undefined));
 
   if (method === 'GET' && !userId) {
-    await requireEventManager(orgId, record, principal);
-    return { participants: await service.list(eventId) };
+    const hostView = await canManageEvent(orgId, record, principal);
+    if (!hostView) await requireEventParticipant(eventId, principal);
+    return { participants: await service.list(eventId, hostView) };
   }
 
   if ((method === 'GET' || method === 'PATCH') && userId === 'me') {

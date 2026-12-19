@@ -240,10 +240,11 @@ describe('Phase 5 participant and questionnaire APIs', () => {
     send.mockResolvedValueOnce({ Item: { eventId: 'event-1', orgId: 'org-1', status: 'active', expiresAt: Math.floor(Date.now() / 1000) + 60 } } as never);
     send.mockResolvedValueOnce({ Item: { id: 'event-1', orgId: 'org-1', name: 'Exchange', status: 'open', participationDeadline: '2099-12-20' } } as never);
     send.mockResolvedValueOnce({ Item: { PK: 'ORG#org-1', SK: 'MEMBER#participant-a' } } as never);
+    send.mockResolvedValueOnce({ Item: { name: 'Existing profile name' } } as never);
     send.mockRejectedValueOnce(Object.assign(new Error('Conditional write failed'), { name: 'TransactionCanceledException' }));
     await expect(manageEvents(makeEvent({ method: 'POST', path: '/events/join', body: { inviteCode: 'INVITE' } })))
       .rejects.toMatchObject({ status: 409, code: 'ALREADY_JOINED' });
-    const transaction = send.mock.calls[3]?.[0] as TransactWriteCommand;
+    const transaction = send.mock.calls[4]?.[0] as TransactWriteCommand;
     expect(transaction.input.TransactItems).toEqual(expect.arrayContaining([
       expect.objectContaining({ Update: expect.objectContaining({ UpdateExpression: expect.stringContaining('participantVersion'), ConditionExpression: '#status = :open' }) }),
       expect.objectContaining({ Put: expect.objectContaining({ ConditionExpression: 'attribute_not_exists(PK)' }) }),
@@ -309,6 +310,28 @@ describe('Phase 5 participant and questionnaire APIs', () => {
     const result = await handleParticipants(makeEvent({ method: 'GET', path: '/orgs/org-1/events/event-1/participants', params: { orgId: 'org-1', eventId: 'event-1' }, sub: 'organizer-a' }));
     expect(result).toEqual({ participants: [{ userId: 'participant-a', displayName: 'A', joinedAt: '2026-12-01T00:00:00Z', questionnaireStatus: 'SUBMITTED' }] });
     expect(JSON.stringify(result)).not.toContain('secret');
+  });
+
+  it('allows joined participants to see names without completion, identity, or private fields', async () => {
+    process.env.MAIN_TABLE_NAME = 'main';
+    const send = vi.spyOn(dynamo, 'send');
+    send.mockResolvedValueOnce({ Item: eventRecord } as never);
+    send.mockResolvedValueOnce({ Item: { role: 'participant' } } as never);
+    send.mockResolvedValueOnce({ Item: { userId: 'participant-b' } } as never);
+    send.mockResolvedValueOnce({ Items: [{ userId: 'participant-a', displayName: 'A', joinedAt: '2026-12-01T00:00:00Z', email: 'a@example.com', questionnaireStatus: 'SUBMITTED', answers: { giftPreferences: 'secret' } }] } as never);
+    const result = await handleParticipants(makeEvent({ method: 'GET', path: '/orgs/org-1/events/event-1/participants', params: { orgId: 'org-1', eventId: 'event-1' }, sub: 'participant-b' }));
+    expect(result).toEqual({ participants: [{ displayName: 'A' }] });
+    expect(JSON.stringify(result)).not.toMatch(/email|questionnaireStatus|secret|userId|joinedAt/);
+  });
+
+  it('denies participant-list access to event non-members', async () => {
+    process.env.MAIN_TABLE_NAME = 'main';
+    const send = vi.spyOn(dynamo, 'send');
+    send.mockResolvedValueOnce({ Item: eventRecord } as never);
+    send.mockResolvedValueOnce({ Item: { role: 'participant' } } as never);
+    send.mockResolvedValueOnce({ Item: undefined } as never);
+    await expect(handleParticipants(makeEvent({ method: 'GET', path: '/orgs/org-1/events/event-1/participants', params: { orgId: 'org-1', eventId: 'event-1' }, sub: 'outsider' })))
+      .rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
   });
 
   it('removes a participant and their Vault response atomically for an organizer', async () => {

@@ -5,16 +5,18 @@ import type { DynamoParticipantRepository } from './participant.repository';
 export class ParticipantService {
   constructor(private readonly repository: DynamoParticipantRepository) {}
 
-  async list(eventId: string): Promise<EventParticipant[]> {
+  async list(eventId: string, includeHostDetails: boolean): Promise<EventParticipant[]> {
     const records = await this.repository.list(eventId);
     return records.flatMap((record) => {
       if (typeof record.userId !== 'string' || typeof record.joinedAt !== 'string') return [];
-      return [{
+      return [includeHostDetails ? {
         userId: record.userId,
         ...(typeof record.displayName === 'string' ? { displayName: record.displayName } : {}),
         joinedAt: record.joinedAt,
         questionnaireStatus: record.questionnaireStatus === 'SUBMITTED' ? 'SUBMITTED' as const : 'NOT_STARTED' as const,
         ...(typeof record.questionnaireUpdatedAt === 'string' ? { questionnaireUpdatedAt: record.questionnaireUpdatedAt } : {}),
+      } : {
+        displayName: typeof record.displayName === 'string' ? record.displayName : 'Event participant',
       }];
     });
   }

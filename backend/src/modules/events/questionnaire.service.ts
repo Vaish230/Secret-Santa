@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { EventQuestionnaireAnswers, LegacyQuestionnaireAnswers, QuestionnaireCustomAnswer, QuestionnaireCustomQuestion, QuestionnaireCustomQuestionType } from '@sss/shared';
+import type { EventQuestionnaireAnswers, LegacyQuestionnaireAnswers, QuestionnaireCustomAnswer, QuestionnaireCustomQuestion } from '@sss/shared';
 import { AppError } from '../../shared/http';
 import type { DynamoQuestionnaireRepository } from './questionnaire.repository';
 

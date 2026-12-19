@@ -1,4 +1,4 @@
-import { Ban, BookOpen, Gift, Heart, Palette, Pencil, Wallet, type LucideIcon } from 'lucide-react';
+import { Ban, BookOpen, Gift, Heart, Palette, Pencil, type LucideIcon } from 'lucide-react';
 import type { EventQuestionnaireAnswers, QuestionnaireCustomQuestion } from '@sss/shared';
 import { Badge, Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
@@ -6,7 +6,7 @@ import { formatCustomAnswer, giftProfileSections } from './questionnaire-profile
 
 const SECTION_ICONS: Record<string, LucideIcon> = {
   Interests: Heart, 'Preferred gifts': Gift, 'Favourite colours': Palette, Hobbies: BookOpen,
-  'Things to avoid': Ban, 'Avoidance details': Ban, 'Budget preference': Wallet, 'Additional information': BookOpen,
+  'Things to avoid': Ban, 'Avoidance details': Ban, 'Additional information': BookOpen,
 };
 
 export const GiftProfileView = ({

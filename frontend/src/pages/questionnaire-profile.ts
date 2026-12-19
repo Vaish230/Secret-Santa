@@ -102,6 +102,7 @@ export const questionnaireAnswerInput = (answers: EventQuestionnaireAnswers): Ev
 export const visibleLegacyQuestionnaireAnswers = (legacy: LegacyQuestionnaireAnswers | undefined): Partial<LegacyQuestionnaireAnswers> => {
   if (!legacy) return {};
   const { budgetPreference: _budgetPreference, ...visible } = legacy;
+  void _budgetPreference;
   return visible;
 };
 

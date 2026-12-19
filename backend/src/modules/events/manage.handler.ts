@@ -141,15 +141,19 @@ export const manageEvents = async (event: APIGatewayProxyEventV2) => {
     if (joinedRecord.status !== 'open' || String(joinedRecord.participationDeadline) < new Date().toISOString().slice(0, 10)) throw new AppError(409, 'EVENT_CLOSED', 'This event is no longer accepting participants.');
     const joinedAt = new Date().toISOString();
     const existingMembership = await dynamo.send(new GetCommand({ TableName: table(), Key: { PK: `ORG#${String(joinedRecord.orgId)}`, SK: `MEMBER#${principal.userId}` }, ConsistentRead: true }));
+    const profile = await dynamo.send(new GetCommand({ TableName: table(), Key: { PK: `USER#${principal.userId}`, SK: 'PROFILE' }, ConsistentRead: true }));
+    const profileName = typeof profile.Item?.name === 'string' && profile.Item.name.trim()
+      ? profile.Item.name.trim()
+      : typeof principal.name === 'string' && principal.name.trim() ? principal.name.trim() : undefined;
     const membershipPut = existingMembership.Item ? [] : [{ Put: {
       TableName: table(),
-      Item: { PK: `ORG#${String(joinedRecord.orgId)}`, SK: `MEMBER#${principal.userId}`, GSI1PK: `USER#${principal.userId}`, GSI1SK: `ORG#${String(joinedRecord.orgId)}`, entityType: 'ORG_MEMBER', orgId: String(joinedRecord.orgId), userId: principal.userId, ...(principal.email ? { email: principal.email } : {}), ...(principal.name ? { name: principal.name } : {}), role: 'participant', joinedAt },
+      Item: { PK: `ORG#${String(joinedRecord.orgId)}`, SK: `MEMBER#${principal.userId}`, GSI1PK: `USER#${principal.userId}`, GSI1SK: `ORG#${String(joinedRecord.orgId)}`, entityType: 'ORG_MEMBER', orgId: String(joinedRecord.orgId), userId: principal.userId, ...(principal.email ? { email: principal.email } : {}), ...(profileName ? { name: profileName } : {}), role: 'participant', joinedAt },
       ConditionExpression: 'attribute_not_exists(PK)',
     } }];
     try {
       await dynamo.send(new TransactWriteCommand({ TransactItems: [
         { Update: { TableName: table(), Key: { PK: `EVENT#${joinedEventId}`, SK: 'META' }, UpdateExpression: 'SET #participantVersion = if_not_exists(#participantVersion, :zero) + :one', ConditionExpression: '#status = :open', ExpressionAttributeNames: { '#participantVersion': 'participantVersion', '#status': 'status' }, ExpressionAttributeValues: { ':zero': 0, ':one': 1, ':open': 'open' } } },
-        { Put: { TableName: table(), Item: { PK: `EVENT#${joinedEventId}`, SK: `PARTICIPANT#${principal.userId}`, userId: principal.userId, ...(principal.name ? { displayName: principal.name } : {}), joinedAt, questionnaireStatus: 'NOT_STARTED' }, ConditionExpression: 'attribute_not_exists(PK)' } },
+        { Put: { TableName: table(), Item: { PK: `EVENT#${joinedEventId}`, SK: `PARTICIPANT#${principal.userId}`, userId: principal.userId, ...(profileName ? { displayName: profileName } : {}), joinedAt, questionnaireStatus: 'NOT_STARTED' }, ConditionExpression: 'attribute_not_exists(PK)' } },
         ...membershipPut,
       ] }));
     } catch (error) {

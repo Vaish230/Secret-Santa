@@ -125,10 +125,10 @@ export interface EventSummary {
 }
 
 export interface EventParticipant {
-  userId: string;
+  userId?: string;
   displayName?: string;
-  joinedAt: string;
-  questionnaireStatus: 'NOT_STARTED' | 'SUBMITTED';
+  joinedAt?: string;
+  questionnaireStatus?: 'NOT_STARTED' | 'SUBMITTED';
   questionnaireUpdatedAt?: string;
 }
 

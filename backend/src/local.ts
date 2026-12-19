@@ -62,7 +62,11 @@ const authenticate = async (req: IncomingMessage) => {
   const token = match?.[1];
   if (localTestMode) {
     if (!token || !localTokens) throw new Error('unauthorized');
-    return localTokens.verify(token);
+    try {
+      return await localTokens.verify(token);
+    } catch (localTokenError) {
+      if (env.LOCAL_COGNITO_AUTH !== '1') throw localTokenError;
+    }
   }
   if (!token || !poolId || !clientId || !region) throw new Error('unauthorized');
   const issuer = `https://cognito-idp.${region}.amazonaws.com/${poolId}`;

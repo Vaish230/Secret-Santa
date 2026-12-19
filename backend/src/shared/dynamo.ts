@@ -7,7 +7,7 @@ const localMode = process.env.LOCAL_TEST_MODE === '1';
 if (localMode) assertLocalTestingConfiguration(process.env.STAGE, process.env.LOCAL_TEST_MODE, process.env.NODE_ENV);
 
 let activeClient = localMode
-  ? new LocalDocumentStore() as unknown as DynamoDBDocumentClient
+  ? new LocalDocumentStore(process.env.LOCAL_DATA_FILE || undefined) as unknown as DynamoDBDocumentClient
   : DynamoDBDocumentClient.from(new DynamoDBClient({}), {
       marshallOptions: { removeUndefinedValues: true },
     });

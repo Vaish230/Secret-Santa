@@ -11,13 +11,14 @@ const makeEvent = (options: {
   params?: Record<string, string>;
   body?: unknown;
   groups?: string[];
+  name?: string | null;
 }): APIGatewayProxyEventV2 => ({
   rawPath: options.path,
   pathParameters: options.params,
   body: options.body === undefined ? undefined : JSON.stringify(options.body),
   requestContext: {
     http: { method: options.method },
-    authorizer: { jwt: { claims: { sub: 'user-a', email: 'a@example.com', name: 'User A', 'cognito:groups': options.groups ?? [] } } },
+    authorizer: { jwt: { claims: { sub: 'user-a', email: 'a@example.com', name: options.name === undefined ? 'User A' : options.name, 'cognito:groups': options.groups ?? [] } } },
   },
 } as unknown as APIGatewayProxyEventV2);
 
@@ -38,17 +39,35 @@ describe('event API fixes', () => {
     send.mockResolvedValueOnce({ Item: { eventId: 'event-1', orgId: 'org-1', status: 'active', expiresAt: Math.floor(Date.now() / 1000) + 60 } } as never);
     send.mockResolvedValueOnce({ Item: { id: 'event-1', orgId: 'org-1', name: 'Exchange', status: 'open', participationDeadline: '2099-12-20' } } as never);
     send.mockResolvedValueOnce({} as never);
+    send.mockResolvedValueOnce({ Item: { name: 'Profile Name', email: 'private@example.com' } } as never);
     send.mockResolvedValueOnce({} as never);
 
     const result = await manageEvents(makeEvent({ method: 'POST', path: '/events/join', body: { inviteCode: 'CODE' } }));
     expect(result).toMatchObject({ eventId: 'event-1', orgId: 'org-1', joined: true });
-    const transaction = send.mock.calls[3]?.[0];
+    const transaction = send.mock.calls[4]?.[0];
     expect(transaction).toBeInstanceOf(TransactWriteCommand);
     expect((transaction as TransactWriteCommand).input.TransactItems).toEqual(expect.arrayContaining([
       expect.objectContaining({ Update: expect.objectContaining({ Key: { PK: 'EVENT#event-1', SK: 'META' }, UpdateExpression: expect.stringContaining('participantVersion'), ConditionExpression: '#status = :open' }) }),
-      expect.objectContaining({ Put: expect.objectContaining({ Item: expect.objectContaining({ PK: 'EVENT#event-1', SK: 'PARTICIPANT#user-a' }) }) }),
-      expect.objectContaining({ Put: expect.objectContaining({ Item: expect.objectContaining({ PK: 'ORG#org-1', SK: 'MEMBER#user-a', role: 'participant', GSI1PK: 'USER#user-a' }) }) }),
+      expect.objectContaining({ Put: expect.objectContaining({ Item: expect.objectContaining({ PK: 'EVENT#event-1', SK: 'PARTICIPANT#user-a', displayName: 'Profile Name' }) }) }),
+      expect.objectContaining({ Put: expect.objectContaining({ Item: expect.objectContaining({ PK: 'ORG#org-1', SK: 'MEMBER#user-a', name: 'Profile Name', role: 'participant', GSI1PK: 'USER#user-a' }) }) }),
     ]));
+    const participantRecord = (transaction as TransactWriteCommand).input.TransactItems?.find((item) => 'Put' in item && item.Put?.Item?.SK === 'PARTICIPANT#user-a');
+    expect(participantRecord && 'Put' in participantRecord ? participantRecord.Put?.Item : undefined).not.toHaveProperty('email');
+  });
+
+  it('handles a missing profile name without using the account email as display name', async () => {
+    process.env.MAIN_TABLE_NAME = 'test-main';
+    const send = vi.spyOn(dynamo, 'send');
+    send.mockResolvedValueOnce({ Item: { eventId: 'event-1', orgId: 'org-1', status: 'active', expiresAt: Math.floor(Date.now() / 1000) + 60 } } as never);
+    send.mockResolvedValueOnce({ Item: { id: 'event-1', orgId: 'org-1', name: 'Exchange', status: 'open', participationDeadline: '2099-12-20' } } as never);
+    send.mockResolvedValueOnce({} as never);
+    send.mockResolvedValueOnce({ Item: { email: 'private@example.com' } } as never);
+    send.mockResolvedValueOnce({} as never);
+
+    await manageEvents(makeEvent({ method: 'POST', path: '/events/join', body: { inviteCode: 'CODE' }, name: null }));
+    const transaction = send.mock.calls[4]?.[0] as TransactWriteCommand;
+    const participantRecord = transaction.input.TransactItems?.find((item) => 'Put' in item && item.Put?.Item?.SK === 'PARTICIPANT#user-a');
+    expect(participantRecord && 'Put' in participantRecord ? participantRecord.Put?.Item : undefined).not.toHaveProperty('displayName');
   });
 
   it('increments the event revision on edits so deletion detects concurrent event changes', async () => {

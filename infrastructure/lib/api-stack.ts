@@ -3,7 +3,7 @@ import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import { CorsHttpMethod, HttpApi, HttpMethod, HttpNoneAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
-import type { IUserPool, IUserPoolClient } from 'aws-cdk-lib/aws-cognito';
+import { UserPool, UserPoolClient, type IUserPool, type IUserPoolClient } from 'aws-cdk-lib/aws-cognito';
 import type { ITable } from 'aws-cdk-lib/aws-dynamodb';
 import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { Runtime } from 'aws-cdk-lib/aws-lambda';
@@ -15,8 +15,10 @@ const root = (path: string) => fileURLToPath(new URL(`../../${path}`, import.met
 interface ApiStackProps extends StackProps {
   stage: string;
   origin: string;
-  userPool: IUserPool;
-  userPoolClient: IUserPoolClient;
+  userPool?: IUserPool;
+  userPoolClient?: IUserPoolClient;
+  cognitoUserPoolId?: string;
+  cognitoClientId?: string;
   mainTable: ITable;
   vaultTable: ITable;
 }
@@ -25,10 +27,18 @@ export class ApiStack extends Stack {
   constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props);
 
+    const userPool = props.userPool ?? (props.cognitoUserPoolId
+      ? UserPool.fromUserPoolId(this, 'ExistingUserPool', props.cognitoUserPoolId)
+      : undefined);
+    const userPoolClient = props.userPoolClient ?? (props.cognitoClientId
+      ? UserPoolClient.fromUserPoolClientId(this, 'ExistingUserPoolClient', props.cognitoClientId)
+      : undefined);
+    if (!userPool || !userPoolClient) throw new Error('ApiStack requires a Cognito User Pool and App Client.');
+
     const jwtAuthorizer = new HttpJwtAuthorizer(
       'CognitoJwt',
-      `https://cognito-idp.${Stack.of(this).region}.amazonaws.com/${props.userPool.userPoolId}`,
-      { jwtAudience: [props.userPoolClient.userPoolClientId] },
+      `https://cognito-idp.${Stack.of(this).region}.amazonaws.com/${userPool.userPoolId}`,
+      { jwtAudience: [userPoolClient.userPoolClientId] },
     );
     const api = new HttpApi(this, 'Api', {
       apiName: `sss-${props.stage}-api`,
@@ -53,8 +63,8 @@ export class ApiStack extends Stack {
         STAGE: props.stage,
         ALLOWED_ORIGIN: props.origin,
         MAIN_TABLE_NAME: props.mainTable.tableName,
-        COGNITO_USER_POOL_ID: props.userPool.userPoolId,
-        COGNITO_CLIENT_ID: props.userPoolClient.userPoolClientId,
+        COGNITO_USER_POOL_ID: userPool.userPoolId,
+        COGNITO_CLIENT_ID: userPoolClient.userPoolClientId,
         ...extraEnvironment,
       },
       bundling: { format: OutputFormat.ESM },
@@ -66,6 +76,7 @@ export class ApiStack extends Stack {
       methods: [HttpMethod.GET],
       integration: new HttpLambdaIntegration('HealthRoute', health),
       authorizer: new HttpNoneAuthorizer(),
+      authorizationScopes: [],
     });
 
     const me = makeFunction('CurrentUser', 'backend/src/modules/auth/me.handler.ts');

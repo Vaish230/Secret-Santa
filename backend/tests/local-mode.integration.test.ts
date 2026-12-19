@@ -3,20 +3,29 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GetCommand } from '@aws-sdk/lib-dynamodb';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const envBefore = {
   STAGE: process.env.STAGE,
   LOCAL_TEST_MODE: process.env.LOCAL_TEST_MODE,
+  LOCAL_COGNITO_AUTH: process.env.LOCAL_COGNITO_AUTH,
   NODE_ENV: process.env.NODE_ENV,
   MAIN_TABLE_NAME: process.env.MAIN_TABLE_NAME,
   VAULT_TABLE_NAME: process.env.VAULT_TABLE_NAME,
+  COGNITO_USER_POOL_ID: process.env.COGNITO_USER_POOL_ID,
+  COGNITO_CLIENT_ID: process.env.COGNITO_CLIENT_ID,
+  AWS_REGION: process.env.AWS_REGION,
 };
 process.env.STAGE = 'local';
 process.env.LOCAL_TEST_MODE = '1';
+process.env.LOCAL_COGNITO_AUTH = '1';
 process.env.NODE_ENV = 'test';
 process.env.MAIN_TABLE_NAME = 'sss-local-main';
 process.env.VAULT_TABLE_NAME = 'sss-local-vault';
+process.env.COGNITO_USER_POOL_ID = 'ap-southeast-2_testpool';
+process.env.COGNITO_CLIENT_ID = 'test-browser-client';
+process.env.AWS_REGION = 'ap-southeast-2';
 
 const [{ createLocalServer }, { LocalDocumentStore, LOCAL_MAIN_TABLE, LOCAL_VAULT_TABLE }, { setDynamoClientForTests }] = await Promise.all([
   import('../src/local'),
@@ -75,6 +84,49 @@ describe('local application integration', () => {
     if (!result.body.ok) throw new Error(result.body.error.message);
     return result.body.data;
   };
+
+  it('accepts verified Cognito tokens in opt-in local JSON mode without dropping local accounts', async () => {
+    const issuer = 'https://cognito-idp.ap-southeast-2.amazonaws.com/ap-southeast-2_testpool';
+    const { privateKey, publicKey } = await generateKeyPair('RS256');
+    const publicJwk = { ...await exportJWK(publicKey), kid: 'local-cognito-integration', alg: 'RS256', use: 'sig' };
+    const jwksUrl = `${issuer}/.well-known/jwks.json`;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url === jwksUrl) {
+        return new Response(JSON.stringify({ keys: [publicJwk] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const token = await new SignJWT({
+        token_use: 'access',
+        client_id: 'test-browser-client',
+        scope: 'aws.cognito.signin.user.admin',
+        email: 'cognito-user@example.test',
+        name: 'Cognito User',
+      })
+        .setProtectedHeader({ alg: 'RS256', kid: 'local-cognito-integration' })
+        .setIssuer(issuer)
+        .setSubject('cognito-user-123')
+        .setIssuedAt()
+        .setExpirationTime('5m')
+        .sign(privateKey);
+
+      const result = await request<{ id: string; email: string; name: string }>('/me', { token });
+      expect(result.status).toBe(200);
+      expect(result.body).toMatchObject({ ok: true, data: {
+        id: 'cognito-user-123', email: 'cognito-user@example.test', name: 'Cognito User',
+      } });
+      expect((await request('/__local/auth/accounts')).status).toBe(200);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 
   it('runs profile, event, join, participant and private questionnaire workflows through existing routes', async () => {
     const accounts = await request<{ accounts: Array<{ accountId: string; email: string }> }>('/__local/auth/accounts');

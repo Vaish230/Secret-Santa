@@ -91,8 +91,6 @@ export const EventDashboardPage = () => {
   const [inviteLoading, setInviteLoading] = useState(false);
   const [participantsLoading, setParticipantsLoading] = useState(false);
   const [participants, setParticipants] = useState<EventParticipant[]>([]);
-  const [ownParticipantId, setOwnParticipantId] = useState('');
-  const [participantName, setParticipantName] = useState('');
   const [answers, setAnswers] = useState<EventQuestionnaireAnswers>(EMPTY_QUESTIONNAIRE_ANSWERS);
   const [giftProfileState, dispatchGiftProfile] = useReducer(questionnaireProfileUiReducer, initialQuestionnaireProfileUiState);
   const [customQuestions, setCustomQuestions] = useState<QuestionnaireCustomQuestion[]>([]);
@@ -144,7 +142,7 @@ export const EventDashboardPage = () => {
   useEffect(() => { void loadEvent(); }, [loadEvent]);
 
   useEffect(() => {
-    if (activeTab !== 'participants' || !event?.canManage) return;
+    if (activeTab !== 'participants' || !event) return;
     let active = true;
     setParticipantsLoading(true);
     apiGet<{ participants?: EventParticipant[] }>(
@@ -166,7 +164,6 @@ export const EventDashboardPage = () => {
     const loads: Promise<unknown>[] = [apiGet<{ questions: QuestionnaireCustomQuestion[] }>(`${basePath}/questionnaire/definition`)];
     if (event.isParticipant) {
       loads.push(apiGet<{ answers: EventQuestionnaireAnswerResponse | null }>(`${basePath}/questionnaire/me`));
-      loads.push(apiGet<{ displayName: string }>(`${basePath}/participants/me`));
     }
     Promise.all(loads).then((results) => {
       if (!active) return;
@@ -175,11 +172,8 @@ export const EventDashboardPage = () => {
       setCustomQuestionDraft(definition.questions ?? []);
       if (event.isParticipant) {
         const response = results[1] as { answers: EventQuestionnaireAnswerResponse | null };
-        const participant = results[2] as { userId: string; displayName: string };
         setAnswers(hydrateQuestionnaireAnswers(response.answers));
         dispatchGiftProfile({ type: 'loaded', hasSavedAnswers: response.answers != null });
-        setParticipantName(participant.displayName ?? '');
-        setOwnParticipantId(participant.userId);
       }
     }).catch((loadError: unknown) => {
       if (active) setError(loadError instanceof Error ? loadError.message : 'Unable to load questionnaire.');
@@ -263,19 +257,6 @@ export const EventDashboardPage = () => {
     }
   };
 
-  const handleParticipantUpdate = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!event) return;
-    setQuestionnaireSaving(true);
-    setError(null);
-    try {
-      await apiPatch(`/orgs/${encodeURIComponent(event.orgId)}/events/${encodeURIComponent(event.id)}/participants/me`, { displayName: participantName.trim() });
-      setActionNotice('Participant information updated.');
-    } catch (updateError) {
-      setError(updateError instanceof Error ? updateError.message : 'Unable to update participant information.');
-    } finally { setQuestionnaireSaving(false); }
-  };
-
   const handleQuestionnaireSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!event) return;
@@ -295,7 +276,11 @@ export const EventDashboardPage = () => {
       setAnswers(result.answers);
       dispatchGiftProfile({ type: 'saved' });
       setActionNotice('Your Gift Profile has been saved.');
-      if (event.canManage) setParticipants((current) => current.map((participant) => participant.userId === ownParticipantId ? { ...participant, questionnaireStatus: 'SUBMITTED' } : participant));
+      if (event.canManage) {
+        void apiGet<{ participants?: EventParticipant[] }>(`/orgs/${encodeURIComponent(event.orgId)}/events/${encodeURIComponent(event.id)}/participants`)
+          .then((result) => setParticipants(result.participants ?? []))
+          .catch(() => undefined);
+      }
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Unable to save questionnaire.');
     } finally { setQuestionnaireSaving(false); }
@@ -468,28 +453,25 @@ export const EventDashboardPage = () => {
             </>
           )}
 
-          {activeTab === 'participants' && event.canManage && (
+          {activeTab === 'participants' && (
             <Card>
-              <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)', marginBottom: '0.75rem' }}>Participants</h2>
+              <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)', marginBottom: '0.35rem' }}>Participants</h2>
+              <p style={{ color: 'var(--color-ink-500)', marginBottom: '0.75rem' }}>{event.participantCount} participants</p>
               {participantsLoading ? <LoadingState label="Loading participants…" /> : participants.length === 0 ? <p style={{ color: 'var(--color-ink-500)' }}>No participants have joined yet.</p> : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-                  {participants.map((participant) => <div key={participant.userId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', padding: '0.75rem', borderBottom: '1px solid var(--border-subtle)' }}>
+                  {participants.map((participant, index) => <div key={participant.userId ?? `${participant.displayName}-${index}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', padding: '0.75rem', borderBottom: '1px solid var(--border-subtle)' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                      <span>{participant.displayName || participant.userId}</span>
-                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>Joined {new Date(participant.joinedAt).toLocaleDateString()}</span>
+                      <span>{participant.displayName || 'Event participant'}</span>
+                      {event.canManage && participant.joinedAt && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>Joined {new Date(participant.joinedAt).toLocaleDateString()}</span>}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                      <Badge tone={participant.questionnaireStatus === 'SUBMITTED' ? 'active' : 'gold'}>{participant.questionnaireStatus === 'SUBMITTED' ? 'Questionnaire complete' : 'Questionnaire pending'}</Badge>
-                      <Button type="button" variant="outline" size="sm" onClick={() => void handleRemoveParticipant(participant.userId)}>Remove</Button>
+                      {event.canManage && <><Badge tone={participant.questionnaireStatus === 'SUBMITTED' ? 'active' : 'gold'}>{participant.questionnaireStatus === 'SUBMITTED' ? 'Questionnaire complete' : 'Questionnaire pending'}</Badge>
+                      {participant.userId && <Button type="button" variant="outline" size="sm" onClick={() => void handleRemoveParticipant(participant.userId ?? '')}>Remove</Button>}</>}
                     </div>
                   </div>)}
                 </div>
               )}
             </Card>
-          )}
-
-          {activeTab === 'participants' && !event.canManage && (
-            <ErrorState message="Participant details are visible to event Hosts and Group Admins." />
           )}
 
           {activeTab === 'questionnaire' && (
@@ -545,13 +527,6 @@ export const EventDashboardPage = () => {
                   )}
                   {event.isParticipant ? (
                     <>
-                      <Card>
-                        <form onSubmit={handleParticipantUpdate} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                          <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)' }}>Participant Information</h2>
-                          <InputField id="participant-display-name" label="Name shown to the event Host" hint="This name is visible to the event Host and other event members. Your questionnaire answers remain private." value={participantName} onChange={(e) => setParticipantName(e.target.value)} required maxLength={100} />
-                          <Button type="submit" variant="outline" disabled={questionnaireSaving}>{questionnaireSaving ? 'Saving…' : 'Update Participant Information'}</Button>
-                        </form>
-                      </Card>
                       {questionnaireViewMode(giftProfileState) === 'saved' ? (
                         <GiftProfileView answers={answers} questions={customQuestions} onEdit={() => { dispatchGiftProfile({ type: 'edit' }); setActionNotice(null); setError(null); }} />
                       ) : <Card>
@@ -582,8 +557,8 @@ export const EventDashboardPage = () => {
                             {customQuestions.map((question) => {
                               const value = answers.customAnswers[question.id];
                               const setAnswer = (answer: QuestionnaireCustomAnswer | undefined) => setAnswers((current) => {
-                                const customAnswers = { ...current.customAnswers };
-                                if (answer === undefined || answer === '') delete customAnswers[question.id]; else customAnswers[question.id] = answer;
+                                const existing = Object.fromEntries(Object.entries(current.customAnswers).filter(([id]) => id !== question.id));
+                                const customAnswers = answer === undefined || answer === '' ? existing : { ...existing, [question.id]: answer };
                                 return { ...current, customAnswers };
                               });
                               const label = <span>{question.prompt} <small>{question.required ? 'Required' : 'Optional'}</small></span>;
