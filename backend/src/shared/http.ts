@@ -53,11 +53,7 @@ export const handle =
         });
       }
       console.error(
-        JSON.stringify({
-          level: 'error',
-          name: error instanceof Error ? error.name : 'Unknown',
-          ...(event.requestContext?.requestId ? { requestId: event.requestContext.requestId } : {}),
-        }),
+        JSON.stringify({ level: 'error', name: error instanceof Error ? error.name : 'Unknown' }),
       );
       return reply(500, {
         ok: false,
