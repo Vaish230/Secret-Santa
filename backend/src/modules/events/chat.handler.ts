@@ -169,7 +169,7 @@ export const handleChat = async (event: APIGatewayProxyEventV2): Promise<unknown
   assertEventScope(orgId, record);
   await requireEventParticipant(eventId, principal);
   const drawId = typeof record.activeDrawId === 'string' ? record.activeDrawId : undefined;
-  if (!drawId) throw new AppError(403, 'CHAT_UNAVAILABLE', 'Anonymous chat is unavailable for this assignment.');
+  if (!drawId) throw new AppError(409, 'MATCHING_NOT_GENERATED', 'Anonymous chat becomes available after the Host generates matching.');
   const pairs = await resolvePairs(eventId, drawId, principal.userId);
   if (pairs.length === 0) throw new AppError(403, 'CHAT_UNAVAILABLE', 'Anonymous chat is unavailable for this assignment.');
   const method = event.requestContext.http.method;

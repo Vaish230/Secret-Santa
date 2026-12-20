@@ -7,7 +7,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 const previous = Object.fromEntries(['STAGE', 'LOCAL_TEST_MODE', 'NODE_ENV', 'MAIN_TABLE_NAME', 'VAULT_TABLE_NAME', 'CHAT_TABLE_NAME', 'LOCAL_DATA_FILE'].map((key) => [key, process.env[key]]));
 process.env.STAGE = 'local'; process.env.LOCAL_TEST_MODE = '1'; process.env.NODE_ENV = 'test';
-const [{ LocalDocumentStore, LOCAL_MAIN_TABLE, LOCAL_VAULT_TABLE }, { setDynamoClientForTests }, { handler: handleChat }] = await Promise.all([
+const [{ LocalDocumentStore, LOCAL_MAIN_TABLE, LOCAL_VAULT_TABLE, LOCAL_CHAT_TABLE }, { setDynamoClientForTests }, { handler: handleChat }] = await Promise.all([
   import('../src/shared/local-document-store'), import('../src/shared/dynamo'), import('../src/modules/events/chat.handler'),
 ]);
 
@@ -129,6 +129,47 @@ describe('anonymous gift chat', () => {
     expect(afterRefresh.unread[0].count).toBe(0);
     await resultData(await handleChat(makeEvent('POST', 'giver', { relationship: 'ASSIGNED_RECIPIENT', text: 'after read' })));
     expect((await resultData(await handleChat(makeEvent('GET', 'recipient', undefined, '/chat/unread')))).unread[0].count).toBe(1);
+  });
+
+  it('returns zero unread messages for both assignment relationships when conversations and cursors are empty', async () => {
+    for (const userId of ['viewer', 'incoming-giver']) await store.send(new PutCommand({ TableName: LOCAL_MAIN_TABLE, Item: { PK: 'EVENT#event-chat', SK: `PARTICIPANT#${userId}`, userId } }));
+    await store.send(new PutCommand({ TableName: LOCAL_VAULT_TABLE, Item: { PK: 'EVENT#event-chat', SK: 'ASSIGNMENT#draw-secret#viewer', entityType: 'EVENT_ASSIGNMENT', drawId: 'draw-secret', giverUserId: 'viewer', recipientUserId: 'recipient' } }));
+    await store.send(new PutCommand({ TableName: LOCAL_VAULT_TABLE, Item: { PK: 'EVENT#event-chat', SK: 'ASSIGNMENT#draw-secret#incoming-giver', entityType: 'EVENT_ASSIGNMENT', drawId: 'draw-secret', giverUserId: 'incoming-giver', recipientUserId: 'viewer' } }));
+    const response = await resultData(await handleChat(makeEvent('GET', 'viewer', undefined, '/chat/unread')));
+    expect(response.unread).toEqual([
+      { relationship: 'ASSIGNED_RECIPIENT', count: 0 },
+      { relationship: 'YOUR_SECRET_SANTA', count: 0 },
+    ]);
+  });
+
+  it('returns a safe configuration error when chat storage is missing', async () => {
+    await store.send(new PutCommand({ TableName: LOCAL_VAULT_TABLE, Item: { PK: 'EVENT#event-chat', SK: 'ASSIGNMENT#draw-secret#recipient', entityType: 'EVENT_ASSIGNMENT', drawId: 'draw-secret', giverUserId: 'recipient', recipientUserId: 'giver' } }));
+    delete process.env.CHAT_TABLE_NAME;
+    delete process.env.LOCAL_TEST_MODE;
+    const response = await handleChat(makeEvent('GET', 'giver', undefined, '/chat/unread')) as { statusCode: number; body: string };
+    expect(response.statusCode).toBe(503);
+    expect(response.body).toContain('NOT_CONFIGURED');
+    expect(response.body).not.toContain('dynamodb');
+    process.env.LOCAL_TEST_MODE = '1';
+  });
+
+  it('rejects chat access when an event has no active draw', async () => {
+    await store.send(new PutCommand({ TableName: LOCAL_MAIN_TABLE, Item: { PK: 'EVENT#no-draw', SK: 'META', orgId: 'org-chat' } }));
+    await store.send(new PutCommand({ TableName: LOCAL_MAIN_TABLE, Item: { PK: 'EVENT#no-draw', SK: 'PARTICIPANT#giver', userId: 'giver' } }));
+    const response = await handleChat(makeEvent('GET', 'giver', undefined, '/chat/unread', 'no-draw')) as { statusCode: number; body: string };
+    expect(response.statusCode).toBe(409);
+    expect(response.body).toContain('MATCHING_NOT_GENERATED');
+  });
+
+  it('treats a malformed stored read cursor as unread from the start', async () => {
+    const { createHash } = await import('node:crypto');
+    const conversationPk = `PAIR#${createHash('sha256').update(['event-chat', 'draw-secret', ...['giver', 'recipient'].sort()].join('\u0000')).digest('hex')}`;
+    const cursorSk = `READ#${createHash('sha256').update('recipient').digest('hex')}`;
+    await store.send(new PutCommand({ TableName: LOCAL_CHAT_TABLE, Item: { PK: conversationPk, SK: cursorSk, lastReadSK: 42 } }));
+    await store.send(new PutCommand({ TableName: LOCAL_VAULT_TABLE, Item: { PK: 'EVENT#event-chat', SK: 'ASSIGNMENT#draw-secret#recipient', entityType: 'EVENT_ASSIGNMENT', drawId: 'draw-secret', giverUserId: 'recipient', recipientUserId: 'giver' } }));
+    await resultData(await handleChat(makeEvent('POST', 'giver', { relationship: 'ASSIGNED_RECIPIENT', text: 'unread despite bad cursor' })));
+    const response = await resultData(await handleChat(makeEvent('GET', 'recipient', undefined, '/chat/unread')));
+    expect(response.unread).toEqual([{ relationship: 'YOUR_SECRET_SANTA', count: 1 }]);
   });
 
   it('keeps unread counts independent per event', async () => {

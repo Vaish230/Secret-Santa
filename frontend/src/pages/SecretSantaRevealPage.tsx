@@ -85,7 +85,7 @@ export const SecretSantaRevealPage = () => {
             <span>Your Secret Santa Assignment</span>
           </h1>
           <p className="sss-page-subtitle">
-            {assignment ? assignment.eventName : 'Your gift details will appear here when the Host has prepared this event.'}
+            {assignment ? assignment.eventName : 'Your private recipient appears after the Host generates matching.'}
           </p>
         </div>
         <Badge tone="navy">

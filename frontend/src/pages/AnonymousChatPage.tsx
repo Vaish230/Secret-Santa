@@ -11,6 +11,15 @@ import { eventApiPath } from './event-route';
 interface ChatResponse { conversations: AnonymousChatConversation[] }
 interface ChatProps { eventId?: string; orgId?: string; embedded?: boolean }
 
+const participantMessage = (cause: unknown) => {
+  const message = cause instanceof Error ? cause.message : '';
+  if (/not signed in|session has expired|sign in again/i.test(message)) return 'Your session has expired. Sign in again to use Anonymous Gift Chat.';
+  if (/matching_not_generated|matching.*generat/i.test(message)) return 'The Host has not generated matching yet. Anonymous Gift Chat will be available afterward.';
+  if (/forbidden|do not have access|not a participant/i.test(message)) return 'You do not have access to this event’s chat. Confirm that you joined the event with the right account.';
+  if (/chat_unavailable|unavailable for this assignment/i.test(message)) return 'Chat is unavailable for this assignment right now. Refresh the event or contact the Host.';
+  return 'Anonymous Gift Chat is temporarily unavailable. Please try again.';
+};
+
 export const AnonymousChatPage = ({ eventId, orgId, embedded = false }: ChatProps) => {
   const [conversations, setConversations] = useState<AnonymousChatConversation[]>([]);
   const [selected, setSelected] = useState<AnonymousChatRelationship | null>(null);
@@ -32,7 +41,7 @@ export const AnonymousChatPage = ({ eventId, orgId, embedded = false }: ChatProp
         ? current
         : response.conversations.find((conversation) => conversation.relationship === 'ASSIGNED_RECIPIENT')?.relationship ?? response.conversations[0]?.relationship ?? null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Chat could not be loaded.');
+      setError(participantMessage(cause));
     } finally { setLoading(false); }
   }, [path]);
 
@@ -62,7 +71,7 @@ export const AnonymousChatPage = ({ eventId, orgId, embedded = false }: ChatProp
   useEffect(() => {
     if (!path || !selected || loading) return;
     void apiPost<{ markedRead: boolean }>(`${path}/read`, { relationship: selected }).catch((cause: unknown) => {
-      setError(cause instanceof Error ? cause.message : 'Messages could not be marked as read.');
+      setError(participantMessage(cause));
     });
   }, [path, selected, loading]);
 
@@ -76,7 +85,7 @@ export const AnonymousChatPage = ({ eventId, orgId, embedded = false }: ChatProp
       setDraft('');
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Your message could not be sent.');
+      setError(participantMessage(cause));
     } finally { setSending(false); }
   };
 
