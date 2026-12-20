@@ -13,7 +13,7 @@ import {
   Star,
   Users,
 } from 'lucide-react';
-import type { EventInvitation, EventMatchingStatus, EventParticipant, EventQuestionnaireAnswerResponse, EventQuestionnaireAnswers, EventRestriction, EventSummary, OrganizationSummary, QuestionnaireCustomAnswer, QuestionnaireCustomQuestion, QuestionnaireCustomQuestionType, UpdateEventInput } from '@sss/shared';
+import type { EventInvitation, EventMatchingStatus, EventParticipant, EventQuestionnaireAnswerResponse, EventQuestionnaireAnswers, EventRestriction, EventSummary, FriendshipQuestionnaireView, OrganizationSummary, QuestionnaireCustomAnswer, QuestionnaireCustomQuestion, QuestionnaireCustomQuestionType, UpdateEventInput } from '@sss/shared';
 import { useCallback, useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { useNavigate } from 'react-router';
@@ -59,6 +59,21 @@ const CUSTOM_TYPES: { value: QuestionnaireCustomQuestionType; label: string }[] 
   { value: 'dropdown', label: 'Dropdown' }, { value: 'number', label: 'Number' },
 ];
 
+type ProgressSnapshot = { eventId: string; friendshipComplete: boolean; giftSubmitted: boolean };
+const loadProgressSnapshot = async (event: EventSummary): Promise<ProgressSnapshot> => {
+  if (!event.isParticipant) return { eventId: event.id, friendshipComplete: false, giftSubmitted: false };
+  const friendshipRequest = apiGet<FriendshipQuestionnaireView>(eventApiPath(event, '/friendship-questionnaire'))
+    .then((view) => {
+      const submittedTargets = new Set(view.responses.map((response) => response.targetToken));
+      return view.targets.length > 0 && view.targets.every((target) => submittedTargets.has(target.targetToken));
+    }).catch(() => false);
+  const giftRequest = event.hasAssignments
+    ? apiGet<{ submitted: boolean }>(eventApiPath(event, '/gift-submission/me')).then((view) => view.submitted).catch(() => false)
+    : Promise.resolve(false);
+  const [friendshipComplete, giftSubmitted] = await Promise.all([friendshipRequest, giftRequest]);
+  return { eventId: event.id, friendshipComplete, giftSubmitted };
+};
+
 const QuestionnaireChoices = ({ id, title, options, selected, onChange }: { id: string; title: string; options: string[]; selected: string[]; onChange: (value: string[]) => void }) => (
   <fieldset className="sss-questionnaire-fieldset">
     <legend>{title}</legend>
@@ -82,11 +97,50 @@ const SIDEBAR_ITEMS: { id: DashboardTab; label: string; icon: typeof LayoutDashb
   { id: 'restrictions', label: 'Restrictions', icon: ShieldAlert },
   { id: 'assignments', label: 'Assignments', icon: Gift },
   { id: 'gift-ideas', label: 'Gift Ideas', icon: Sparkles },
+  { id: 'gift-chat', label: 'Anonymous Gift Chat', icon: MessageCircle },
   { id: 'gift-submission', label: 'Gift Submission', icon: Gift },
   { id: 'reveal-party', label: 'Reveal Party', icon: Star },
-  { id: 'gift-chat', label: 'Anonymous Gift Chat', icon: MessageCircle },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
+
+export const buildProgressMilestones = (event: EventSummary, questionnaireDone: boolean, friendshipDone: boolean, giftSubmitted: boolean) => [
+  { label: 'Joined event', done: event.isParticipant, owner: 'You' },
+  { label: 'Gift preferences saved', done: questionnaireDone, owner: 'You' },
+  { label: 'Friendship observations submitted or skipped', done: friendshipDone, owner: 'You' },
+  { label: 'Matching generated', done: event.hasAssignments, owner: 'Event' },
+  { label: 'Gift photo submitted', done: giftSubmitted, owner: 'You' },
+  { label: 'Reveal Party completed', done: event.revealState === 'completed', owner: 'Event' },
+];
+
+export const ProgressTree = ({ event, questionnaireDone, friendshipDone, giftSubmitted }: {
+  event: EventSummary;
+  questionnaireDone: boolean;
+  friendshipDone: boolean;
+  giftSubmitted: boolean;
+}) => {
+  const milestones = buildProgressMilestones(event, questionnaireDone, friendshipDone, giftSubmitted);
+  const completeCount = milestones.filter((item) => item.done).length;
+  const bulbPositions = [[50, 22], [38, 39], [62, 39], [29, 58], [50, 58], [71, 58]];
+  return <details className="sss-progress-tree" style={{ margin: '0 0 .9rem', padding: '.7rem', borderRadius: 12, background: 'rgba(255,255,255,.08)' }}>
+    <summary aria-label={`Exchange progress: ${completeCount} of 6 milestones complete. Show milestone details.`} style={{ cursor: 'pointer', fontWeight: 700, color: '#fff', display: 'flex', alignItems: 'center', gap: '.55rem' }}>
+      <svg aria-hidden="true" viewBox="0 0 100 100" width="46" height="50" style={{ flex: '0 0 auto' }}>
+        <path d="M50 5 25 39h13L20 58h18L14 78h72L62 58h18L62 39h13z" fill="#167047" stroke="#b6e2c6" strokeWidth="2" strokeLinejoin="round" />
+        <rect x="44" y="78" width="12" height="13" rx="2" fill="#9b5b36" />
+        <path d="m50 1 2.2 4.5 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.6-3.5 5-.7z" fill="#ffd56a" />
+        {bulbPositions.map(([cx, cy], index) => <circle key={index} cx={cx} cy={cy} r="4.2" fill={milestones[index]?.done ? '#ffe08a' : '#8da99b'} stroke={milestones[index]?.done ? '#fff3c4' : '#c8ddd1'} strokeWidth="1" style={{ transition: 'fill .35s ease, filter .35s ease', transitionDelay: `${index * 100}ms`, filter: milestones[index]?.done ? 'drop-shadow(0 0 4px #ffe08a)' : 'none' }} />)}
+      </svg>
+      <span>Exchange progress · {completeCount}/6</span>
+    </summary>
+    <ol aria-label="Exchange progress milestones" style={{ listStyle: 'none', margin: '.6rem 0 0', padding: 0, display: 'grid', gap: '.45rem' }}>
+      {milestones.map((item, index) => <li key={item.label} style={{ display: 'grid', gridTemplateColumns: '20px 1fr', gap: '.45rem', alignItems: 'center', color: '#fff', fontSize: 'var(--text-xs)' }}>
+        <span aria-hidden="true" style={{ width: 12, height: 12, borderRadius: '50%', justifySelf: 'center', background: item.done ? '#ffd56a' : 'rgba(255,255,255,.28)', boxShadow: item.done ? '0 0 11px #ffd56a' : 'none', transform: item.done ? 'scale(1.08)' : 'scale(1)', transition: 'background .35s ease, box-shadow .35s ease, transform .35s ease', transitionDelay: `${index * 100}ms` }} />
+        <span>{item.label} <span style={{ color: 'var(--color-ice-200)' }}>· {item.owner}{index === 2 ? ' (optional)' : ''}</span></span>
+      </li>)}
+    </ol>
+    <p style={{ margin: '.55rem 0 0', color: 'var(--color-ice-200)', fontSize: 'var(--text-xs)' }}>Progress reflects saved event data; it does not restrict navigation.</p>
+    <style>{`@media(prefers-reduced-motion:reduce){.sss-progress-tree span,.sss-progress-tree svg circle{transition:none!important}}`}</style>
+  </details>;
+};
 
 export const EventDashboardPage = () => {
   const { eventId } = useParams();
@@ -106,6 +160,7 @@ export const EventDashboardPage = () => {
   const [participantsLoading, setParticipantsLoading] = useState(false);
   const [participants, setParticipants] = useState<EventParticipant[]>([]);
   const [myQuestionnaireStatus, setMyQuestionnaireStatus] = useState<'NOT_STARTED' | 'SUBMITTED' | null>(null);
+  const [progressSnapshot, setProgressSnapshot] = useState<ProgressSnapshot | null>(null);
   const [answers, setAnswers] = useState<EventQuestionnaireAnswers>(EMPTY_QUESTIONNAIRE_ANSWERS);
   const [giftProfileState, dispatchGiftProfile] = useReducer(questionnaireProfileUiReducer, initialQuestionnaireProfileUiState);
   const [customQuestions, setCustomQuestions] = useState<QuestionnaireCustomQuestion[]>([]);
@@ -225,6 +280,13 @@ export const EventDashboardPage = () => {
       .catch(() => { if (active) setMyQuestionnaireStatus(null); });
     return () => { active = false; };
   }, [event?.id, event?.orgId, event?.isParticipant]);
+
+  useEffect(() => {
+    if (!event?.isParticipant) return;
+    let active = true;
+    void loadProgressSnapshot(event).then((snapshot) => { if (active) setProgressSnapshot(snapshot); });
+    return () => { active = false; };
+  }, [event]);
 
   useEffect(() => {
     if (activeTab !== 'participants' || !event) return;
@@ -538,6 +600,11 @@ export const EventDashboardPage = () => {
     } finally { setMatchingGenerating(false); }
   };
 
+  const refreshProgressMilestones = () => {
+    if (!event) return;
+    void loadProgressSnapshot(event).then(setProgressSnapshot);
+  };
+
   if (loading) return <LoadingState label="Loading event details…" />;
   if (error && !event) return <ErrorState message={error} />;
   if (!event) return <EmptyState title="Event unavailable" description="This event could not be found or you do not have permission to view it." action={<LinkButton to="/events" variant="primary">Back to events</LinkButton>} />;
@@ -599,6 +666,7 @@ export const EventDashboardPage = () => {
       >
         {/* Sidebar Navigation */}
         <Card dark style={{ padding: '1rem' }}>
+          <ProgressTree event={event} questionnaireDone={myQuestionnaireStatus === 'SUBMITTED'} friendshipDone={Boolean(progressSnapshot?.eventId === event.id && progressSnapshot.friendshipComplete)} giftSubmitted={Boolean(event.hasAssignments && progressSnapshot?.eventId === event.id && progressSnapshot.giftSubmitted)} />
           <nav aria-label="Event dashboard sections" style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
             {SIDEBAR_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -859,7 +927,7 @@ export const EventDashboardPage = () => {
 
           {activeTab === 'friendship' && event && (
             event.isParticipant
-              ? <FriendshipQuestionnairePage key={`${event.id}:${user?.userId ?? 'signed-out'}`} event={event} />
+              ? <FriendshipQuestionnairePage key={`${event.id}:${user?.userId ?? 'signed-out'}`} event={event} onProgressUpdated={refreshProgressMilestones} />
               : <Card role="status"><h2>Join this event first</h2><p>Only joined participants can submit private friendship observations.</p></Card>
           )}
 
@@ -1070,7 +1138,7 @@ export const EventDashboardPage = () => {
 
           {activeTab === 'gift-ideas' && event && <GiftIdeasPage event={event} />}
 
-          {activeTab === 'gift-submission' && event && <GiftSubmissionPage event={event} />}
+          {activeTab === 'gift-submission' && event && <GiftSubmissionPage event={event} onProgressUpdated={refreshProgressMilestones} />}
 
           {activeTab === 'reveal-party' && event && (
             event.isParticipant

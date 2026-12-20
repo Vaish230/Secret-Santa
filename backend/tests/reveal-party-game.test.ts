@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { APIGatewayProxyEventV2 } from 'aws-lambda';
-import { GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 const envBefore = Object.fromEntries(['STAGE', 'LOCAL_TEST_MODE', 'NODE_ENV', 'MAIN_TABLE_NAME', 'VAULT_TABLE_NAME', 'CHAT_TABLE_NAME', 'LOCAL_DATA_FILE'].map((key) => [key, process.env[key]]));
@@ -15,13 +15,24 @@ const [{ LocalDocumentStore, LOCAL_MAIN_TABLE, LOCAL_VAULT_TABLE, LOCAL_CHAT_TAB
 const HOST = 'party-host';
 const FRIEND = 'party-friend';
 const GUEST = 'party-guest';
+const FOURTH = 'party-fourth';
 const OUTSIDER = 'party-outsider';
-const PARTICIPANTS = [HOST, FRIEND, GUEST];
-const NAMES: Record<string, string> = { [HOST]: 'Party Host', [FRIEND]: 'Party Friend', [GUEST]: 'Party Guest' };
+const PARTICIPANTS = [HOST, FRIEND, GUEST, FOURTH];
+const NAMES: Record<string, string> = { [HOST]: 'Party Host', [FRIEND]: 'Party Friend', [GUEST]: 'Party Guest', [FOURTH]: 'Party Fourth' };
+const HABITS: Record<string, string> = {
+  'Party Host': 'does a victory dance after card games',
+  'Party Friend': 'does a victory dance after trivia night',
+  'Party Guest': 'does a victory dance after mini golf',
+  'Party Fourth': 'does a victory dance after puzzle night',
+};
 const makeEvent = (method: string, path: string, sub = HOST, body?: unknown, params: Record<string, string> = {}): APIGatewayProxyEventV2 => ({
   rawPath: path, pathParameters: params, body: body === undefined ? undefined : JSON.stringify(body),
   requestContext: { http: { method }, authorizer: { jwt: { claims: { sub, name: NAMES[sub] ?? sub, 'cognito:groups': [] } } } },
 } as unknown as APIGatewayProxyEventV2);
+const requireTestValue = <T,>(value: T | null | undefined): T => {
+  if (value === undefined || value === null) throw new Error('Expected test fixture value was missing.');
+  return value;
+};
 
 describe('Reveal Party shared guessing game', () => {
   let directory = '';
@@ -45,6 +56,7 @@ describe('Reveal Party shared guessing game', () => {
     const invite = await manageEvents(makeEvent('POST', `/events/${eventId}/invite`, HOST, {}, { eventId })) as { inviteCode: string };
     await manageEvents(makeEvent('POST', '/events/join', FRIEND, { inviteCode: invite.inviteCode }));
     await manageEvents(makeEvent('POST', '/events/join', GUEST, { inviteCode: invite.inviteCode }));
+    await manageEvents(makeEvent('POST', '/events/join', FOURTH, { inviteCode: invite.inviteCode }));
     await handleMatching(makeEvent('POST', `/events/${eventId}/matching/generate`, HOST, {}, { eventId }));
     for (const subject of PARTICIPANTS) {
       await handleFriendshipQuestionnaire(makeEvent('PUT', `/events/${eventId}/friendship-questionnaire/consent`, subject, { consentToBeDescribed: true }, { eventId }));
@@ -54,7 +66,7 @@ describe('Reveal Party shared guessing game', () => {
           targetToken: target.targetToken,
           expectedUpdatedAt: null,
           consentToUseAsClue: true,
-          answers: { funnyHabit: 'does a small victory dance after a board game', memorableMoment: '', insideJoke: '', groupAssociation: '' },
+          answers: { funnyHabit: HABITS[target.displayName], memorableMoment: 'a trip to Kalsubai', insideJoke: 'calls the kettle the captain', groupAssociation: 'loves board games' },
         }, { eventId }));
       }
     }
@@ -63,13 +75,20 @@ describe('Reveal Party shared guessing game', () => {
   afterAll(async () => {
     if (directory) await rm(directory, { recursive: true, force: true });
     for (const [key, value] of Object.entries(envBefore)) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      if (value === undefined) Reflect.deleteProperty(process.env, key); else process.env[key] = value;
     }
   });
 
   const call = (method: 'GET' | 'POST', suffix = '', user = HOST, body?: unknown) => handleRevealParty(makeEvent(
     method, `/events/${eventId}/reveal-party${suffix}`, user, body ?? (method === 'POST' ? {} : undefined), { eventId },
   ));
+  const advanceRound = async (milliseconds: number) => {
+    const session = await store.send(new GetCommand({ TableName: LOCAL_MAIN_TABLE, Key: { PK: `EVENT#${eventId}`, SK: 'REVEAL_PARTY#SESSION' } })) as { Item?: Record<string, unknown> };
+    const roundNumber = Number(session.Item?.currentRoundNumber);
+    const sessionId = String(session.Item?.sessionId);
+    await store.send(new UpdateCommand({ TableName: LOCAL_MAIN_TABLE, Key: { PK: `EVENT#${eventId}`, SK: `REVEAL_PARTY#ROUND#${sessionId}#${String(roundNumber).padStart(6, '0')}` },
+      UpdateExpression: 'SET createdAt = :createdAt', ExpressionAttributeValues: { ':createdAt': new Date(Date.now() - milliseconds).toISOString() } }));
+  };
 
   it('keeps answers private through results, reveals only on the Host action, and restores revealed history', async () => {
     const notStarted = await call('GET') as { state: string; currentRound?: unknown };
@@ -81,7 +100,7 @@ describe('Reveal Party shared guessing game', () => {
     const first = await call('POST', '/rounds/next', HOST, { giftDescription: 'A notebook' }) as { state: string; currentRound: { recipientName: string; clues: string[]; guessOptions?: Array<{ optionId: string; displayName: string }> } };
     expect(first.state).toBe('guessing');
     expect(first.currentRound.recipientName).toBeTruthy();
-    expect(first.currentRound.clues).toEqual(['Friends have noticed a harmless, funny habit: does a small victory dance after a board game.']);
+    expect(first.currentRound.clues).toHaveLength(1);
     expect(JSON.stringify(first)).not.toMatch(/party-host|party-friend|party-guest|giverUserId|recipientUserId|answerGiver/i);
 
     const assignmentRows = await store.send(new QueryCommand({
@@ -95,11 +114,19 @@ describe('Reveal Party shared guessing game', () => {
     const recipientName = first.currentRound.recipientName;
     const recipient = assignmentRows.Items?.find((item) => typeof item.recipientUserId === 'string' && NAMES[item.recipientUserId] === recipientName);
     const actualAssignment = assignmentRows.Items?.find((item) => item.recipientUserId === recipient?.recipientUserId);
-    const actualGiverName = NAMES[String(actualAssignment?.giverUserId)];
+    const actualGiverName = NAMES[String(actualAssignment?.giverUserId)] ?? "";
+    const expectedHabitDetail = requireTestValue(HABITS[actualGiverName]).replace(/^does a victory dance after /, '');
+    expect(first.currentRound.clues).toHaveLength(1);
+    expect(first.currentRound.clues[0]).toContain(expectedHabitDetail);
+    const otherGiverDetails = PARTICIPANTS.filter((userId) => userId !== actualAssignment?.giverUserId)
+      .map((userId) => requireTestValue(HABITS[requireTestValue(NAMES[userId])]).replace(/^does a victory dance after /, ''));
+    expect(otherGiverDetails.every((detail) => !first.currentRound.clues[0]?.includes(detail))).toBe(true);
     const assignment = recipient;
     expect(assignment).toBeTruthy();
-    const eligibleGuesser = PARTICIPANTS.find((userId) => userId !== assignment?.recipientUserId)!;
+    const eligibleGuesser = requireTestValue(PARTICIPANTS.find((userId) => userId !== assignment?.recipientUserId));
+    await advanceRound(6_000);
     const eligibleRoom = await call('GET', '', eligibleGuesser) as { currentRound?: { guessOptions?: Array<{ optionId: string; displayName: string }> } };
+    expect((eligibleRoom as { currentRound?: { clues?: string[] } }).currentRound?.clues?.[0]).toContain(expectedHabitDetail);
     const options = eligibleRoom.currentRound?.guessOptions ?? [];
     const option = options.find((item) => item.displayName === actualGiverName);
     const wrongOption = options.find((item) => item.displayName !== actualGiverName);
@@ -107,6 +134,7 @@ describe('Reveal Party shared guessing game', () => {
     expect(wrongOption).toBeTruthy();
     await call('POST', '/guess', eligibleGuesser, { optionId: wrongOption?.optionId });
     await expect(call('POST', '/guess', eligibleGuesser, { optionId: option?.optionId })).resolves.toEqual({ submitted: true });
+    await advanceRound(60_000);
     await expect(call('POST', '/rounds/close', FRIEND)).rejects.toMatchObject({ status: 403 });
     const results = await call('POST', '/rounds/close') as { state: string; currentRound: Record<string, unknown> };
     expect(results.state).toBe('results');
@@ -119,7 +147,7 @@ describe('Reveal Party shared guessing game', () => {
     expect(revealed.state).toBe('giver_revealed');
     expect(revealed.currentRound.giverName).toBe(actualGiverName);
     expect(revealed.currentRound.giverName).toBeTruthy();
-    expect(revealed.currentRound.guesses?.some((guess) => guess.correct === true && guess.pointsAwarded === 1)).toBe(true);
+    expect(revealed.currentRound.guesses?.some((guess) => guess.correct === true && guess.pointsAwarded === 5)).toBe(true);
     const refreshed = await call('GET', '', FRIEND) as typeof revealed;
     expect(refreshed.currentRound.giverName).toBe(revealed.currentRound.giverName);
     expect(refreshed.currentRound.guesses).toEqual(revealed.currentRound.guesses);
@@ -137,23 +165,32 @@ describe('Reveal Party shared guessing game', () => {
     expect(firstRoundScores.Items).toHaveLength(1);
 
     const second = await call('POST', '/rounds/next') as { currentRound: { recipientName: string; guessOptions?: Array<{ optionId: string; displayName: string }> } };
+    await advanceRound(46_000);
     const secondAssignment = assignmentRows.Items?.find((item) => typeof item.recipientUserId === 'string' && NAMES[item.recipientUserId] === second.currentRound.recipientName);
     const secondActualAssignment = assignmentRows.Items?.find((item) => item.recipientUserId === secondAssignment?.recipientUserId);
     const secondActualGiverName = NAMES[String(secondActualAssignment?.giverUserId)];
-    const secondGuesser = PARTICIPANTS.find((userId) => userId !== secondAssignment?.recipientUserId)!;
+    const secondGuesser = requireTestValue(PARTICIPANTS.find((userId) => userId !== secondAssignment?.recipientUserId));
     const secondRoom = await call('GET', '', secondGuesser) as { currentRound?: { guessOptions?: Array<{ optionId: string; displayName: string }> } };
     const secondOption = secondRoom.currentRound?.guessOptions?.find((item) => item.displayName === secondActualGiverName);
     await call('POST', '/guess', secondGuesser, { optionId: secondOption?.optionId });
+    await advanceRound(60_000);
     await call('POST', '/rounds/close');
     await call('POST', '/rounds/reveal');
     const third = await call('POST', '/rounds/next') as { currentRound: { recipientName: string } };
+    await advanceRound(46_000);
     const thirdAssignment = assignmentRows.Items?.find((item) => typeof item.recipientUserId === 'string' && NAMES[item.recipientUserId] === third.currentRound.recipientName);
     const thirdActualAssignment = assignmentRows.Items?.find((item) => item.recipientUserId === thirdAssignment?.recipientUserId);
     const thirdActualGiverName = NAMES[String(thirdActualAssignment?.giverUserId)];
-    const thirdGuesser = PARTICIPANTS.find((userId) => userId !== thirdAssignment?.recipientUserId)!;
+    const thirdGuesser = requireTestValue(PARTICIPANTS.find((userId) => userId !== thirdAssignment?.recipientUserId));
     const thirdRoom = await call('GET', '', thirdGuesser) as { currentRound?: { guessOptions?: Array<{ optionId: string; displayName: string }> } };
     const thirdOption = thirdRoom.currentRound?.guessOptions?.find((item) => item.displayName === thirdActualGiverName);
     await call('POST', '/guess', thirdGuesser, { optionId: thirdOption?.optionId });
+    await advanceRound(60_000);
+    await call('POST', '/rounds/close');
+    await call('POST', '/rounds/reveal');
+    const fourth = await call('POST', '/rounds/next') as { currentRound: { roundNumber: number } };
+    expect(fourth.currentRound.roundNumber).toBe(4);
+    await advanceRound(60_000);
     await call('POST', '/rounds/close');
     await call('POST', '/rounds/reveal');
     const completed = await call('POST', '/complete') as { state: string; currentRound: { giverName?: string } };
@@ -175,18 +212,23 @@ describe('Reveal Party shared guessing game', () => {
   it('rejects guesses from the recipient and after the guessing round closes', async () => {
     await call('POST', '/start');
     const round = await call('POST', '/rounds/next') as { currentRound: { recipientName: string; guessOptions?: Array<{ optionId: string }> } };
+    await advanceRound(6_000);
     const assignmentRows = await store.send(new QueryCommand({
       TableName: LOCAL_VAULT_TABLE, KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
       ExpressionAttributeValues: { ':pk': `EVENT#${eventId}`, ':prefix': 'ASSIGNMENT#' },
     })) as { Items?: Array<Record<string, unknown>> };
     const recipient = assignmentRows.Items?.find((item) => typeof item.recipientUserId === 'string' && NAMES[item.recipientUserId] === round.currentRound.recipientName)?.recipientUserId as string;
-    const recipientView = await call('GET', '', recipient) as { currentRound?: { canGuess?: boolean; guessOptions?: unknown[] } };
+    const recipientView = await call('GET', '', recipient) as { currentRound?: { canGuess?: boolean; isRecipient?: boolean; guessOptions?: unknown[] } };
     expect(recipientView.currentRound?.canGuess).toBe(false);
+    expect(recipientView.currentRound?.isRecipient).toBe(true);
     expect(recipientView.currentRound).not.toHaveProperty('guessOptions');
-    const eligibleUser = PARTICIPANTS.find((userId) => userId !== recipient)!;
+    const eligibleUser = requireTestValue(PARTICIPANTS.find((userId) => userId !== recipient));
     const eligibleRoom = await call('GET', '', eligibleUser) as { currentRound?: { guessOptions?: Array<{ optionId: string }> } };
     const optionId = eligibleRoom.currentRound?.guessOptions?.[0]?.optionId;
     await expect(call('POST', '/guess', recipient, { optionId })).rejects.toMatchObject({ status: 403, code: 'RECIPIENT_CANNOT_GUESS' });
+    await expect(call('POST', '/rounds/close')).rejects.toMatchObject({ status: 409, code: 'ROUND_STILL_ACTIVE' });
+    await advanceRound(60_000);
+    await expect(call('POST', '/guess', eligibleUser, { optionId })).rejects.toMatchObject({ status: 409, code: 'GUESSING_CLOSED' });
     await call('POST', '/rounds/close');
     await expect(call('POST', '/guess', eligibleUser, { optionId })).rejects.toMatchObject({ status: 409, code: 'GUESSING_CLOSED' });
   });
@@ -205,6 +247,65 @@ describe('Reveal Party shared guessing game', () => {
       ExpressionAttributeValues: { ':pk': `EVENT#${eventId}`, ':prefix': 'REVEAL_PARTY#ROUND#' },
     })) as { Items?: Array<Record<string, unknown>> };
     expect(rounds.Items).toHaveLength(1);
+  });
+
+  it('reveals clues and accepts guesses in server-timed stages, then totals exact 5/3/1 scores over four rounds', async () => {
+    await call('POST', '/start');
+    const initialLeaderboard = await call('GET') as { leaderboard: Array<{ displayName: string; score: number }> };
+    expect(initialLeaderboard.leaderboard).toHaveLength(4);
+    expect(initialLeaderboard.leaderboard.every((entry) => entry.score === 0)).toBe(true);
+    const assignmentRows = await store.send(new QueryCommand({
+      TableName: LOCAL_VAULT_TABLE, KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+      ExpressionAttributeValues: { ':pk': `EVENT#${eventId}`, ':prefix': 'ASSIGNMENT#' },
+    })) as { Items?: Array<Record<string, unknown>> };
+    const expected = new Map(PARTICIPANTS.map((userId) => [userId, 0]));
+    for (let roundNumber = 1; roundNumber <= 4; roundNumber += 1) {
+      const started = await call('POST', '/rounds/next') as { currentRound: { recipientName: string; roundNumber: number } };
+      expect(started.currentRound.roundNumber).toBe(roundNumber);
+      const assignment = assignmentRows.Items?.find((item) => NAMES[String(item.recipientUserId)] === started.currentRound.recipientName);
+      const actual = assignmentRows.Items?.find((item) => item.recipientUserId === assignment?.recipientUserId);
+      const giverName = NAMES[String(actual?.giverUserId)];
+      const eligible = PARTICIPANTS.filter((userId) => userId !== assignment?.recipientUserId);
+      const initial = await call('GET', '', eligible[0]) as { currentRound?: { stageNumber?: number; stagePhase?: string; clues?: string[]; canGuess?: boolean; isRecipient?: boolean } };
+      expect(initial.currentRound).toMatchObject({ stageNumber: 1, stagePhase: 'clue', clues: [expect.any(String)], canGuess: false, isRecipient: false });
+      await expect(call('POST', '/guess', eligible[0], { optionId: 'a'.repeat(64) })).rejects.toMatchObject({ status: 409, code: 'GUESSING_CLOSED' });
+
+      await advanceRound(6_000);
+      const submitCorrectAtStage = async (stageTime: number, userId: string, expectedStage: number) => {
+        await advanceRound(stageTime);
+        const view = await call('GET', '', userId) as { currentRound?: { stageNumber?: number; stagePhase?: string; clues?: string[]; guessOptions?: Array<{ optionId: string; displayName: string }> } };
+        expect(view.currentRound?.stageNumber).toBe(expectedStage);
+        expect(view.currentRound?.stagePhase).toBe('guess');
+      expect(view.currentRound?.clues?.length).toBe(expectedStage);
+        const option = view.currentRound?.guessOptions?.find((item) => item.displayName === giverName);
+        expect(option).toBeDefined();
+        await call('POST', '/guess', userId, { optionId: option?.optionId });
+        expected.set(userId, (expected.get(userId) ?? 0) + (expectedStage === 1 ? 5 : expectedStage === 2 ? 3 : 1));
+      };
+      if (roundNumber === 1) {
+        const firstStage = await call('GET', '', eligible[0]) as { currentRound?: { guessOptions?: Array<{ optionId: string; displayName: string }> } };
+        const wrong = firstStage.currentRound?.guessOptions?.find((item) => item.displayName !== giverName);
+        expect(wrong).toBeDefined();
+        await call('POST', '/guess', eligible[0], { optionId: wrong?.optionId });
+        await submitCorrectAtStage(26_000, requireTestValue(eligible[0]), 2);
+        const afterCorrect = await call('GET', '', eligible[0]) as { currentRound?: { canGuess?: boolean; guessOptions?: unknown[] } };
+        expect(afterCorrect.currentRound?.canGuess).toBe(false);
+        expect(afterCorrect.currentRound).not.toHaveProperty('guessOptions');
+        await expect(call('POST', '/guess', eligible[0], { optionId: 'a'.repeat(64) })).rejects.toMatchObject({ status: 409, code: 'GUESS_ALREADY_CORRECT' });
+      } else await submitCorrectAtStage(6_000, requireTestValue(eligible[0]), 1);
+      await submitCorrectAtStage(26_000, requireTestValue(eligible[1]), 2);
+      await submitCorrectAtStage(46_000, requireTestValue(eligible[2]), 3);
+      await advanceRound(60_000);
+      await call('POST', '/rounds/close');
+      const revealed = await call('POST', '/rounds/reveal') as { currentRound?: { guesses?: Array<{ pointsAwarded?: number }> } };
+      expect(revealed.currentRound?.guesses?.map((guess) => guess.pointsAwarded).sort((a, b) => Number(a) - Number(b)))
+        .toEqual(roundNumber === 1 ? [1, 3, 3] : [1, 3, 5]);
+    }
+    const completed = await call('POST', '/complete') as { state: string; leaderboard: Array<{ displayName: string; score: number }> };
+    expect(completed.state).toBe('completed');
+    expect(Object.fromEntries(completed.leaderboard.map((entry) => [entry.displayName, entry.score]))).toEqual(
+      Object.fromEntries(PARTICIPANTS.map((userId) => [NAMES[userId], expected.get(userId)])),
+    );
   });
 
   it('denies an authenticated outsider every room and mutation endpoint', async () => {
@@ -228,15 +329,18 @@ describe('Reveal Party shared guessing game', () => {
   it('lets the Host guess and update a guess through the participant path without seeing the answer early', async () => {
     await call('POST', '/start');
     let round = await call('POST', '/rounds/next') as { currentRound: { recipientName: string } };
+    await advanceRound(6_000);
     const assignmentRows = await store.send(new QueryCommand({
       TableName: LOCAL_VAULT_TABLE, KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
       ExpressionAttributeValues: { ':pk': `EVENT#${eventId}`, ':prefix': 'ASSIGNMENT#' },
     })) as { Items?: Array<Record<string, unknown>> };
     // The Host cannot guess their own gift; complete that round and proceed until eligible.
     for (let attempts = 0; round.currentRound.recipientName === NAMES[HOST] && attempts < PARTICIPANTS.length; attempts += 1) {
+      await advanceRound(60_000);
       await call('POST', '/rounds/close');
       await call('POST', '/rounds/reveal');
       round = await call('POST', '/rounds/next') as typeof round;
+      await advanceRound(6_000);
     }
     expect(round.currentRound.recipientName).not.toBe(NAMES[HOST]);
     const recipient = assignmentRows.Items?.find((item) => typeof item.recipientUserId === 'string' && NAMES[item.recipientUserId] === round.currentRound.recipientName);
@@ -256,6 +360,7 @@ describe('Reveal Party shared guessing game', () => {
     const updatedHostView = await call('GET', '', HOST) as typeof hostView;
     expect(updatedHostView.currentRound?.myGuessOptionId).toBe(correct?.optionId);
     expect(updatedHostView.currentRound).not.toHaveProperty('giverName');
+    await advanceRound(60_000);
     await call('POST', '/rounds/close');
     const closedHostView = await call('GET', '', HOST) as { currentRound?: { giverName?: string; guesses?: Array<Record<string, unknown>> } };
     expect(closedHostView.currentRound).not.toHaveProperty('giverName');
@@ -274,6 +379,8 @@ describe('Reveal Party shared guessing game', () => {
     await call('POST', '/rounds/next');
     await expect(call('POST', '/rounds/next')).rejects.toMatchObject({ status: 409, code: 'INVALID_PARTY_TRANSITION' });
     await expect(call('POST', '/complete')).rejects.toMatchObject({ status: 409, code: 'INVALID_PARTY_TRANSITION' });
+    await expect(call('POST', '/rounds/close')).rejects.toMatchObject({ status: 409, code: 'ROUND_STILL_ACTIVE' });
+    await advanceRound(60_000);
     await call('POST', '/rounds/close');
     await expect(call('POST', '/complete')).rejects.toMatchObject({ status: 409, code: 'INVALID_PARTY_TRANSITION' });
     await call('POST', '/rounds/reveal');

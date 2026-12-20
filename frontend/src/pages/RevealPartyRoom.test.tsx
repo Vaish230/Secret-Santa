@@ -36,4 +36,11 @@ describe('Reveal Party round presentation', () => {
     expect(html).toContain('Guessing Player</strong> guessed Actual Giver');
     expect(html).toContain('+1 point');
   });
+
+  it('labels the current timed stage and server countdown', () => {
+    const html = renderToStaticMarkup(createElement(RoundCard, { round: { ...currentRound, stageNumber: 2, stagePhase: 'guess', secondsRemaining: 15 } }));
+    expect(html).toContain('Stage 2 of 3');
+    expect(html).toContain('Guess now');
+    expect(html).toContain('15s');
+  });
 });

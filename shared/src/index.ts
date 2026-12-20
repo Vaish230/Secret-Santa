@@ -133,9 +133,13 @@ export interface RevealPartyRoundView {
   recipientName: string;
   giftDescription?: string;
   clues: string[];
+  stageNumber?: number;
+  stagePhase?: 'clue' | 'guess' | 'ended';
+  secondsRemaining?: number;
   guessCount: number;
   eligibleGuessCount: number;
   everyoneSubmitted: boolean;
+  isRecipient?: boolean;
   canGuess?: boolean;
   myGuessOptionId?: string;
   guessOptions?: RevealPartyGuessOption[];

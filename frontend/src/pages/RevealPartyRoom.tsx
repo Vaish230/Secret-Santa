@@ -46,24 +46,32 @@ const Leaderboard = ({ room }: { room: RevealPartyRoomView }) => (
   </Card>
 );
 
-export const RevealedRound = ({ round }: { round: RevealPartyRoundView }) => (
+export const RevealedRound = ({ round, event }: { round: RevealPartyRoundView; event?: EventSummary }) => (
   <Card>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '.5rem' }}>
       <h3 style={{ margin: 0, color: 'var(--color-navy-900)' }}>Gift {round.roundNumber}: {round.recipientName}</h3>
       <Badge tone="active">Giver: {round.giverName}</Badge>
     </div>
+    <GiftSubmissionPreview event={event} roundNumber={round.roundNumber} />
     {round.guesses && round.guesses.length > 0 && <div style={{ display: 'grid', gap: '.4rem', marginTop: '.85rem' }}>
       {round.guesses.map((guess, index) => <div key={`${guess.guesserName}-${index}`} style={{ display: 'flex', alignItems: 'center', gap: '.5rem', flexWrap: 'wrap', fontSize: 'var(--text-sm)' }}>
         {guess.correct ? <CheckCircle2 size={16} color="var(--color-pine-600)" /> : <UserRound size={15} color="var(--color-ink-500)" />}
         <span><strong>{guess.guesserName}</strong> guessed {guess.guessedName}</span>
-        <span style={{ color: 'var(--color-pine-600)', fontWeight: 700 }}>{guess.pointsAwarded ? '+1 point' : '0 points'}</span>
+        <span style={{ color: 'var(--color-pine-600)', fontWeight: 700 }}>{guess.pointsAwarded ? `+${guess.pointsAwarded} ${guess.pointsAwarded === 1 ? 'point' : 'points'}` : '0 points'}</span>
       </div>)}
     </div>}
   </Card>
 );
 
-export const RoundCard = ({ round, event }: { round: RevealPartyRoundView; event?: EventSummary }) => (
-  <Card dark style={{ padding: 'clamp(1rem, 4vw, 1.75rem)', background: 'linear-gradient(145deg, #153e37 0%, #102d45 58%, #692533 100%)' }}>
+export const RoundCard = ({ round, event }: { round: RevealPartyRoundView; event?: EventSummary }) => {
+  const [countdown, setCountdown] = useState(round.secondsRemaining ?? 0);
+  useEffect(() => {
+    if (round.secondsRemaining === undefined) return undefined;
+    const sync = window.setTimeout(() => setCountdown(round.secondsRemaining ?? 0), 0);
+    const timer = window.setInterval(() => setCountdown((value) => Math.max(0, value - 1)), 1000);
+    return () => { window.clearTimeout(sync); window.clearInterval(timer); };
+  }, [round.roundNumber, round.stageNumber, round.stagePhase, round.secondsRemaining]);
+  return <Card dark style={{ padding: 'clamp(1rem, 4vw, 1.75rem)', background: 'linear-gradient(145deg, #153e37 0%, #102d45 58%, #692533 100%)' }}>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '.5rem' }}>
       <Badge tone="gold">Gift {round.roundNumber} of {round.totalRounds}</Badge>
       <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ice-200)' }}>{round.guessCount} of {round.eligibleGuessCount} guesses submitted</span>
@@ -74,12 +82,16 @@ export const RoundCard = ({ round, event }: { round: RevealPartyRoundView; event
     {round.giftDescription ? <p style={{ color: 'var(--color-ice-200)', lineHeight: 1.6, margin: '0 0 1rem' }}>{round.giftDescription}</p> : <p style={{ color: 'var(--color-ice-200)', fontStyle: 'italic', margin: '0 0 1rem' }}>No gift description was added for this round.</p>}
     <div style={{ borderTop: '1px solid rgba(255,255,255,.2)', paddingTop: '.8rem' }}>
       <h3 style={{ display: 'flex', alignItems: 'center', gap: '.45rem', color: '#ffe6a6', margin: '0 0 .45rem', fontSize: 'var(--text-sm)' }}><Sparkles size={15} /> Clues</h3>
+      {round.stageNumber && <p role="status" aria-live="polite" style={{ color: '#ffe6a6', margin: '0 0 .5rem', fontWeight: 700 }}>
+        Stage {round.stageNumber} of 3 · {round.stagePhase === 'clue' ? 'Clue reveal' : round.stagePhase === 'guess' ? 'Guess now' : 'Stages complete'} · {countdown}s
+      </p>}
       {round.clues.length ? <ol style={{ color: 'var(--color-ice-100)', paddingLeft: '1.25rem', margin: 0, display: 'grid', gap: '.35rem' }}>
         {round.clues.map((clue, index) => <li key={index}>{clue}</li>)}
       </ol> : <p style={{ color: 'var(--color-ice-200)', margin: 0, fontStyle: 'italic' }}>No eligible friendship clues are available for this gift.</p>}
+      {round.clues.length > 0 && round.stageNumber && round.clues.length < round.stageNumber && <p style={{ color: 'var(--color-ice-200)', margin: '.45rem 0 0', fontStyle: 'italic' }}>No additional eligible clue for this stage; earlier clues remain available.</p>}
     </div>
-  </Card>
-);
+  </Card>;
+};
 
 export const RevealPartyRoom = ({
   event,
@@ -98,10 +110,14 @@ export const RevealPartyRoom = ({
   const [error, setError] = useState<string | null>(null);
   const [selectedOptionId, setSelectedOptionId] = useState('');
   const [giftDescription, setGiftDescription] = useState('');
+  const [animationRound, setAnimationRound] = useState<number | null>(null);
+  const [skipAnimation, setSkipAnimation] = useState(false);
   const pollingInFlight = useRef(false);
   const mutationInFlight = useRef(false);
   const requestVersion = useRef(0);
   const mounted = useRef(false);
+  const previousState = useRef<RevealPartyRoomView['state'] | null>(null);
+  const animatedRounds = useRef(new Set<number>());
 
   const loadRoom = useCallback(async (force = false) => {
     if (!userId || (pollingInFlight.current && !force) || (mutationInFlight.current && !force)) return;
@@ -111,6 +127,14 @@ export const RevealPartyRoom = ({
       const current = await apiGet<RevealPartyRoomView>(eventApiPath(event, '/reveal-party'));
       if (!mounted.current || version !== requestVersion.current || current.eventId !== event.id) return;
       setRoom(current);
+      if (previousState.current && ['results', 'revealing'].includes(previousState.current)
+        && current.state === 'giver_revealed' && current.currentRound
+        && !animatedRounds.current.has(current.currentRound.roundNumber)) {
+        animatedRounds.current.add(current.currentRound.roundNumber);
+        setAnimationRound(current.currentRound.roundNumber);
+        setSkipAnimation(false);
+      }
+      previousState.current = current.state;
       setError(null);
     } catch {
       if (mounted.current && version === requestVersion.current) setError('The party room could not be refreshed. Check your connection and retry.');
@@ -145,6 +169,17 @@ export const RevealPartyRoom = ({
       const result = await apiPost<RevealPartyRoomView | { submitted: true }>(eventApiPath(event, path), payload);
       if (!mounted.current) return;
       if ('state' in result && result.eventId === event.id) setRoom(result);
+      if ('state' in result && result.eventId === event.id) {
+        if (revealStarted && result.state === 'waiting') previousState.current = 'not_started';
+        else if (result.state === 'giver_revealed' && result.currentRound) {
+          previousState.current = 'results';
+          if (!animatedRounds.current.has(result.currentRound.roundNumber)) {
+            animatedRounds.current.add(result.currentRound.roundNumber);
+            setAnimationRound(result.currentRound.roundNumber);
+            setSkipAnimation(false);
+          }
+        } else previousState.current = result.state;
+      }
       if (revealStarted) onRevealStarted();
       if (completed) onPartyCompleted();
       setGiftDescription('');
@@ -158,6 +193,12 @@ export const RevealPartyRoom = ({
       }
     }
   };
+
+  useEffect(() => {
+    if (animationRound === null || skipAnimation) return undefined;
+    const timer = window.setTimeout(() => setSkipAnimation(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, [animationRound, skipAnimation]);
 
   if (!userId) return <ErrorState message="Sign in with an event participant account to join Reveal Party." />;
   if (loading && !room) return <LoadingState label="Joining the Reveal Party room…" />;
@@ -196,13 +237,28 @@ export const RevealPartyRoom = ({
 
       {round && ['guessing', 'closing', 'results', 'revealing', 'giver_revealed'].includes(room.state) && <RoundCard round={round} event={event} />}
 
+      {animationRound === round?.roundNumber && room.state === 'giver_revealed' && !skipAnimation && <Card role="status" aria-live="polite" style={{ textAlign: 'center', overflow: 'hidden' }}>
+        <style>{`@keyframes sss-gift-bounce{0%,100%{transform:translateY(0) rotate(0);filter:drop-shadow(0 0 0 transparent)}35%{transform:translateY(-18px) rotate(-5deg);filter:drop-shadow(0 0 16px rgba(255,214,112,.9))}70%{transform:translateY(-8px) rotate(5deg);filter:drop-shadow(0 0 10px rgba(255,214,112,.65))}}@keyframes sss-ribbon-open{to{transform:scaleX(0);opacity:0}}@keyframes sss-confetti{0%{transform:translateY(-20px) rotate(0);opacity:0}20%{opacity:1}100%{transform:translateY(90px) rotate(220deg);opacity:0}}@keyframes sss-reveal-name{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}@media(prefers-reduced-motion:reduce){.sss-gift-box,.sss-ribbon,.sss-confetti,.sss-reveal-name{animation:none!important}}`}</style>
+        <div className="sss-gift-box" style={{ position: 'relative', display: 'inline-block', fontSize: '3.5rem', animation: 'sss-gift-bounce 1.1s ease-in-out 2' }} aria-hidden="true">🎁
+          <span className="sss-ribbon" style={{ position: 'absolute', inset: '45% 10%', height: 5, background: '#f5c75e', transformOrigin: 'center', animation: 'sss-ribbon-open .5s ease 1s forwards' }} />
+          {['✨', '🎊', '✦'].map((spark, index) => <span className="sss-confetti" key={spark} style={{ position: 'absolute', left: `${index * 35 + 5}%`, top: 0, animation: `sss-confetti 1.5s ease ${index * .12}s 1 both` }}>{spark}</span>)}
+        </div>
+        <h2 style={{ margin: '.25rem 0', color: 'var(--color-crimson-700)' }}>The mystery is over!</h2>
+        <p className="sss-reveal-name" style={{ margin: '0 0 .65rem', animation: 'sss-reveal-name .3s ease 2s both' }}>The Secret Santa was <strong>{round.giverName}</strong>.</p>
+        <Button type="button" variant="outline" onClick={() => setSkipAnimation(true)}>Skip animation</Button>
+      </Card>}
+
       {room.state === 'guessing' && round && <Card>
+        {round.stagePhase === 'clue' && <p role="status">Clue {round.stageNumber} is just revealed. Guessing opens in {round.secondsRemaining}s.</p>}
+        {round.stagePhase === 'guess' && <p role="status">Stage {round.stageNumber}: submit or revise your guess in {round.secondsRemaining}s. Earlier clues remain visible.</p>}
+        {round.stagePhase === 'ended' && <p role="status">All three timed guessing stages have ended. The Host can close this round.</p>}
         {isHost && <p role="status" style={{ marginTop: 0, color: 'var(--color-ink-600)' }}>
           Guess progress: {round.guessCount} / {round.eligibleGuessCount}{round.everyoneSubmitted ? ' · Everyone has guessed' : ''}
         </p>}
-        {round.canGuess === false && <p role="status">This is your gift, so you sit out this guessing round.</p>}
+        {round.isRecipient && <p role="status">This is your gift, so you sit out this guessing round.</p>}
+        {!round.isRecipient && round.stagePhase === 'guess' && !round.canGuess && <p role="status">You already guessed correctly for this gift and can no longer score on it.</p>}
         {round.recipientName === '' ? <p role="alert">This round is missing its recipient name. Ask the Host to retry after participant profiles are updated.</p> : null}
-        {round.canGuess !== false && round.guessOptions?.length ? <fieldset style={{ border: 0, padding: 0, margin: '0 0 1rem' }}>
+        {round.canGuess && round.guessOptions?.length ? <fieldset style={{ border: 0, padding: 0, margin: '0 0 1rem' }}>
           <legend style={{ fontWeight: 700, color: 'var(--color-navy-900)', marginBottom: '.6rem' }}>Who do you think gave this gift?</legend>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: '.5rem' }}>
             {round.guessOptions.map((option) => <label key={option.optionId} style={{ display: 'flex', gap: '.55rem', alignItems: 'center', border: '1px solid var(--color-ice-300)', borderRadius: 10, padding: '.7rem', cursor: 'pointer' }}>
@@ -210,8 +266,8 @@ export const RevealPartyRoom = ({
               <span>{option.displayName}</span>
             </label>)}
           </div>
-        </fieldset> : round.canGuess === false ? null : <p role="status">There are no eligible guess options for this round.</p>}
-        {round.canGuess !== false && round.recipientName !== '' && <Button type="button" variant="primary" disabled={busy || !selectedOptionId} onClick={() => void perform('/reveal-party/guess', { optionId: selectedOptionId })}>
+        </fieldset> : round.canGuess ? <p role="status">There are no eligible guess options for this round.</p> : null}
+        {round.canGuess && round.recipientName !== '' && <Button type="button" variant="primary" disabled={busy || !selectedOptionId} onClick={() => void perform('/reveal-party/guess', { optionId: selectedOptionId })}>
           {busy ? <Loader2 size={16} /> : <Send size={16} />}<span>{round.myGuessOptionId ? 'Update my guess' : 'Submit my guess'}</span>
         </Button>}
         {round.myGuessOptionId && <p role="status" style={{ color: 'var(--color-pine-600)', marginBottom: 0 }}>Your guess is saved. You can change it while guessing remains open.</p>}
@@ -231,7 +287,7 @@ export const RevealPartyRoom = ({
 
       {room.state === 'revealing' && <Card role="status"><p>The Host is revealing the giver and final round points.</p>{isHost && <Button type="button" variant="outline" disabled={busy} onClick={() => void perform('/reveal-party/rounds/reveal')}>Finish reveal</Button>}</Card>}
 
-      {room.state === 'giver_revealed' && round && <>
+      {room.state === 'giver_revealed' && round && (animationRound !== round.roundNumber || skipAnimation) && <>
         <RevealedRound round={round} />
         {room.leaderboard.length > 0 && <Leaderboard room={room} />}
         {isHost && canStartNext && (round.roundNumber < round.totalRounds ? (
@@ -241,8 +297,11 @@ export const RevealPartyRoom = ({
         ) : <Card><p>All gifts have been revealed. The Host can finish the party.</p><Button type="button" variant="primary" disabled={busy} onClick={() => void perform('/reveal-party/complete', {}, false, true)}><CheckCircle2 size={16} /> End Reveal Party</Button></Card>)}
       </>}
 
-      {room.state === 'completed' && <Card><h3 style={{ color: 'var(--color-pine-600)', marginTop: 0 }}>Reveal Party complete</h3><p>All gift rounds and results are saved. Your private assignment and anonymous chat remain available.</p></Card>}
-      {history.length > 0 && <section aria-label="Revealed gift rounds" style={{ display: 'grid', gap: '.75rem' }}><h3 style={{ margin: '.4rem 0 0', color: 'var(--color-navy-900)' }}>Revealed rounds</h3>{history.map((item) => <RevealedRound key={item.roundNumber} round={item} />)}</section>}
+      {room.state === 'completed' && <>
+        {round && <RevealedRound round={round} event={event} />}
+        <Card><h3 style={{ color: 'var(--color-pine-600)', marginTop: 0 }}>Reveal Party complete</h3><p>All gift rounds and results are saved. Your private assignment and anonymous chat remain available.</p></Card>
+      </>}
+      {history.length > 0 && <section aria-label="Revealed gift rounds" style={{ display: 'grid', gap: '.75rem' }}><h3 style={{ margin: '.4rem 0 0', color: 'var(--color-navy-900)' }}>Revealed rounds</h3>{history.map((item) => <RevealedRound key={item.roundNumber} round={item} event={event} />)}</section>}
       {room.state === 'completed' && room.leaderboard.length > 0 && <Leaderboard room={room} />}
       {error && <Card role="alert"><p>{error}</p><Button type="button" variant="outline" onClick={() => void loadRoom(true)}><RefreshCw size={15} /> Refresh room</Button></Card>}
       {loading && <p role="status" style={{ color: 'var(--color-ink-500)', fontSize: 'var(--text-xs)' }}>Syncing with the shared room…</p>}

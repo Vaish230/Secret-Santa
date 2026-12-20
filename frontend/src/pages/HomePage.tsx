@@ -40,11 +40,26 @@ const FEATURES = [
 const FAQS = [
   { question: 'How do I start an exchange?', answer: 'Create an event, set its budget and dates, then invite the people taking part.' },
   { question: 'How do participants join?', answer: 'They sign in, open the event invitation link or enter its code, and join the event.' },
-  { question: 'Can anyone else see my gift preferences?', answer: 'Your questionnaire answers stay private. After matching, only the preferences you opted to share can be shown to your assigned giver.' },
-  { question: 'When can I see my assignment?', answer: 'As soon as the Host generates matching, you can privately view your own recipient. This is separate from Reveal Party.' },
-  { question: 'How does anonymous chat work?', answer: 'After matching, chat with your Secret Santa and your recipient using separate anonymous conversations. Names and assignments are not shown in chat.' },
-  { question: 'How do personalized gift ideas work?', answer: 'After matching, recommendations use only preferences your recipient chose to share and stay within the event budget.' },
-  { question: 'How are Reveal Party clues created?', answer: 'A friendship observation is eligible only when its author consents and the person described separately agrees to be described.' },
+  { question: 'How does matching work?', answer: 'The Host generates a one-to-one draw for joined participants. Saved restrictions are respected, and each participant can see only their own assignment.' },
+  { question: 'When can I see my assignment?', answer: 'As soon as matching succeeds, open your private assignment to see your recipient. The assignment is visible only to you and remains separate from Reveal Party.' },
+  { question: 'Can anyone else see my gift preferences?', answer: 'Your answers stay private. After matching, your assigned giver can receive only the preference details you chose to share.' },
+  { question: 'How does Anonymous Gift Chat work?', answer: 'After matching, you can switch between two separate anonymous conversations: the person gifting to you and the person you are gifting to. The chat labels do not show identities.' },
+  { question: 'How do personalized Gift Ideas work?', answer: 'After matching, personalized recommendations are available only when your recipient opted to share gift preferences. Recommendations follow the event currency and budget.' },
+  { question: 'How are friendship clues included?', answer: 'A submitted observation is considered only when its author agrees to use it as a clue and the person described separately agrees to be described. Sensitive, identifying, conflicting or unclear answers are left out.' },
+  { question: 'When can I submit a gift photo?', answer: 'After matching, submit a gift photo before the Host starts Reveal Party. Submissions lock when the party begins.' },
+  { question: 'What happens during Reveal Party?', answer: 'The Host starts the party and opens gifts one at a time. Each gift has three clue stages: a 5-second clue reveal followed by a 15-second guessing window. Earlier clues stay visible.' },
+  { question: 'How does Reveal Party scoring work?', answer: 'A correct guess earns 5 points in the first stage, 3 in the second or 1 in the third. Each person can score only once per gift; the Host reveals the giver after the round closes.' },
+];
+
+const ROADMAP = [
+  { title: 'Create or join an event', detail: 'The Host creates the exchange; everyone else joins with its invitation.', who: 'Host + participants', unlock: 'Start here' },
+  { title: 'Share gift preferences', detail: 'Participants save gift preferences. Each person controls what may be shared with their giver.', who: 'Participant', unlock: 'Before matching · optional answers' },
+  { title: 'Add friendship observations', detail: 'Share kind memories or habits and choose whether each response may become a clue. The person described gives separate consent.', who: 'Participant · optional', unlock: 'Before Reveal Party' },
+  { title: 'Generate matching', detail: 'The Host creates the one-to-one draw with the event restrictions.', who: 'Host', unlock: 'After participants join' },
+  { title: 'Privately discover your recipient', detail: 'Each participant can open only their own assignment as soon as matching succeeds.', who: 'Participant', unlock: 'Immediately after matching' },
+  { title: 'Plan, get ideas and chat', detail: 'Use separate anonymous chats with your Secret Santa and recipient. Personalized Gift Ideas need the recipient’s sharing consent and stay within budget.', who: 'Participant', unlock: 'After matching' },
+  { title: 'Submit a gift photo', detail: 'Upload the gift for its recipient before the party starts. The image appears in that gift’s round.', who: 'Participant', unlock: 'After matching · before Reveal Party' },
+  { title: 'Play Reveal Party', detail: 'The Host starts the party. Reveal three clues over timed stages, make guesses, earn 5/3/1 points, then see the giver revealed.', who: 'Host starts · everyone plays', unlock: 'When the Host launches it' },
 ];
 
 export const HomePage = () => {
@@ -168,22 +183,19 @@ export const HomePage = () => {
           <h2 id="sss-how-it-works">How it works</h2>
           <p>Join, get matched privately, prepare a thoughtful gift and celebrate together.</p>
         </div>
-        <div className="sss-grid-4">
-          {[
-            ['1', 'Create or join', 'Set up an event or join with an invitation.'],
-            ['2', 'Share preferences', 'Complete gift preferences and kind friendship observations with separate consent.'],
-            ['3', 'Get matched privately', 'The Host generates matching. Each participant can immediately see only their own recipient.'],
-            ['4', 'Plan and chat', 'Explore consented Gift Ideas and switch between your two anonymous chats.'],
-            ['5', 'Submit your gift', 'Upload a gift photo before the Host starts Reveal Party.'],
-            ['6', 'Reveal together', 'Guess the giver, enjoy eligible clues and see the results.'],
-          ].map(([step, title, description]) => (
-            <Card key={step}>
-              <div aria-hidden="true" className="sss-step-number">{step}</div>
-              <h3>{title}</h3>
-              <p>{description}</p>
+        <ol className="sss-home-roadmap" aria-label="Secret Santa event roadmap">
+          {ROADMAP.map((step, index) => <li key={step.title}>
+            <div className="sss-roadmap-stop" aria-hidden="true">{index + 1}</div>
+            <Card className="sss-roadmap-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '.6rem', alignItems: 'baseline', flexWrap: 'wrap' }}>
+                <h3 style={{ margin: 0 }}>{step.title}</h3><span className="sss-roadmap-who">{step.who}</span>
+              </div>
+              <p>{step.detail}</p>
+              <small>{step.unlock}</small>
             </Card>
-          ))}
-        </div>
+          </li>)}
+        </ol>
+        <style>{`.sss-home-roadmap{position:relative;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem 2rem;list-style:none;padding:0;margin:1.5rem 0}.sss-home-roadmap:before{content:"";position:absolute;left:50%;top:1rem;bottom:1rem;width:3px;border-radius:3px;background:linear-gradient(var(--color-pine-600),var(--color-crimson-600));transform:translateX(-50%)}.sss-home-roadmap li{position:relative;display:flex;align-items:stretch;min-width:0}.sss-home-roadmap li:nth-child(odd){padding-right:2rem}.sss-home-roadmap li:nth-child(even){padding-left:2rem;margin-top:2.2rem}.sss-roadmap-stop{position:absolute;z-index:1;left:50%;top:1rem;width:2rem;height:2rem;display:grid;place-items:center;border-radius:50%;border:3px solid #fff;background:var(--color-pine-600);color:#fff;font-weight:800;box-shadow:0 0 0 3px var(--color-ice-200);transform:translateX(-50%)}.sss-roadmap-card{width:100%;padding:1.2rem}.sss-roadmap-card p{margin:.65rem 0;color:var(--color-ink-600)}.sss-roadmap-card small{color:var(--color-pine-700);font-weight:700}.sss-roadmap-who{font-size:var(--text-xs);color:var(--color-crimson-700);font-weight:700}@media(max-width:680px){.sss-home-roadmap{grid-template-columns:1fr;gap:.75rem;padding-left:1rem}.sss-home-roadmap:before{left:1rem}.sss-home-roadmap li:nth-child(odd),.sss-home-roadmap li:nth-child(even){padding:0 0 0 2.25rem;margin:0}.sss-roadmap-stop{left:1rem;top:1.25rem}.sss-roadmap-card{padding:1rem}}@media(prefers-reduced-motion:reduce){.sss-home-roadmap *{scroll-behavior:auto!important;transition:none!important}}`}</style>
       </section>
 
       <section aria-labelledby="sss-home-faq">

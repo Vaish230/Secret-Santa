@@ -11,7 +11,7 @@ import { eventApiPath } from './event-route';
 
 const emptyAnswers: FriendshipObservationAnswers = { funnyHabit: '', memorableMoment: '', insideJoke: '', groupAssociation: '' };
 
-export const FriendshipQuestionnairePage = ({ event }: { event: EventSummary }) => {
+export const FriendshipQuestionnairePage = ({ event, onProgressUpdated }: { event: EventSummary; onProgressUpdated?: () => void }) => {
   const [view, setView] = useState<FriendshipQuestionnaireView | null>(null);
   const [drafts, setDrafts] = useState<Record<string, FriendshipObservationAnswers>>({});
   const [consents, setConsents] = useState<Record<string, boolean>>({});
@@ -65,6 +65,7 @@ export const FriendshipQuestionnairePage = ({ event }: { event: EventSummary }) 
       });
       setView(result);
       setEditing((current) => ({ ...current, [targetToken]: false }));
+      onProgressUpdated?.();
       setError(null);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Unable to save this response.');

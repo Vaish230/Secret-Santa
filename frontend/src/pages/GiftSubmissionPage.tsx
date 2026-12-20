@@ -29,7 +29,7 @@ const removeImageMetadata = async (file: File): Promise<Blob> => {
   return await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('This image could not be prepared.')), 'image/jpeg', 0.86));
 };
 
-export const GiftSubmissionPage = ({ event }: { event: EventSummary }) => {
+export const GiftSubmissionPage = ({ event, onProgressUpdated }: { event: EventSummary; onProgressUpdated?: () => void }) => {
   const [submitted, setSubmitted] = useState(false);
   const [description, setDescription] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -64,6 +64,7 @@ export const GiftSubmissionPage = ({ event }: { event: EventSummary }) => {
       await apiPost<{ submitted: true }>(eventApiPath(event, '/gift-submission/complete'), { submissionId: upload.submissionId, description: description.trim() });
       setSubmitted(true);
       setFile(null);
+      onProgressUpdated?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Gift submission could not be saved.');
     } finally { setSaving(false); }

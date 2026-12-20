@@ -1,6 +1,6 @@
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import type { APIGatewayProxyEventV2 } from 'aws-lambda';
-import { GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import type { RevealPartyGuessResult, RevealPartyRoomView, RevealPartyRoundView, RevealPartyState } from '@sss/shared';
 import { z } from 'zod';
 import { AppError, handle, parseJsonBody } from '../../shared/http';
@@ -16,6 +16,23 @@ const roundKey = (sessionId: string, round: number) => `REVEAL_PARTY#ROUND#${ses
 const guessPrefix = (sessionId: string, round: number) => `REVEAL_PARTY#GUESS#${sessionId}#${String(round).padStart(6, '0')}#`;
 const resultKey = (sessionId: string, round: number) => `REVEAL_PARTY#RESULT#${sessionId}#${String(round).padStart(6, '0')}`;
 const scorePrefix = (sessionId: string) => `REVEAL_PARTY#SCORE#${sessionId}#`;
+const STAGE_MS = 20_000;
+const CLUE_PHASE_MS = 5_000;
+const stageForRound = (round: RoundRecord, now = Date.now()) => {
+  if (round.stageVersion !== 1) return {
+    stageNumber: 3,
+    stagePhase: round.state === 'guessing' ? 'guess' as const : 'ended' as const,
+    secondsRemaining: 0,
+  };
+  const startedAt = typeof round.createdAt === 'string' ? Date.parse(round.createdAt) : NaN;
+  const elapsed = Number.isFinite(startedAt) ? Math.max(0, now - startedAt) : 0;
+  const stageNumber = Math.min(3, Math.floor(elapsed / STAGE_MS) + 1);
+  const withinStage = elapsed - ((stageNumber - 1) * STAGE_MS);
+  const stagePhase = elapsed >= 3 * STAGE_MS ? 'ended' as const : withinStage < CLUE_PHASE_MS ? 'clue' as const : 'guess' as const;
+  const phaseRemaining = stagePhase === 'clue' ? CLUE_PHASE_MS - withinStage : STAGE_MS - withinStage;
+  return { stageNumber, stagePhase, secondsRemaining: Math.max(0, Math.ceil(phaseRemaining / 1000)) };
+};
+const pointsForStage = (stage: number) => stage === 1 ? 5 : stage === 2 ? 3 : 1;
 
 const roundInput = z.object({
   giftDescription: z.string().trim().max(500).optional(),
@@ -157,22 +174,29 @@ const publicRound = async (
 ): Promise<RevealPartyRoundView> => {
   const recipientUserId = String(round.recipientUserId);
   const recipientName = (await getParticipantNames(eventId, [recipientUserId])).get(recipientUserId)!;
-  const guesses = await queryRoundGuesses(eventId, party.sessionId, Number(round.roundNumber));
-  const guessCount = guesses.length;
+  const allGuesses = await queryRoundGuesses(eventId, party.sessionId, Number(round.roundNumber));
+  const timeline = stageForRound(round as RoundRecord);
+  const guesses = allGuesses.filter((guess) => Number(guess.stageNumber ?? (round.stageVersion === 1 ? 1 : 3)) === timeline.stageNumber);
+  const countableGuesses = state === 'guessing'
+    ? allGuesses.filter((guess) => Number(guess.stageNumber ?? (round.stageVersion === 1 ? 1 : 3)) <= timeline.stageNumber)
+    : allGuesses;
+  const guessCount = new Set(countableGuesses.flatMap((guess) => typeof guess.guesserUserId === 'string' ? [guess.guesserUserId] : [])).size;
   const safe: RevealPartyRoundView = {
     roundNumber: Number(round.roundNumber),
     totalRounds: party.totalRounds,
     recipientName,
     ...(typeof round.giftDescription === 'string' && round.giftDescription ? { giftDescription: round.giftDescription } : {}),
-    clues: Array.isArray(round.clues) ? round.clues.filter((item): item is string => typeof item === 'string') : [],
+    clues: Array.isArray(round.clues) ? round.clues.filter((item): item is string => typeof item === 'string').slice(0, timeline.stageNumber) : [],
+    ...timeline,
     guessCount,
     eligibleGuessCount: Math.max(0, allParticipantIds.length - 1),
     everyoneSubmitted: guessCount >= Math.max(0, allParticipantIds.length - 1),
+    isRecipient: viewerId === recipientUserId,
   };
-  const ownGuess = guesses.find((guess) => guess.guesserUserId === viewerId);
+  const ownGuess = [...guesses].reverse().find((guess) => guess.guesserUserId === viewerId);
   if (typeof ownGuess?.optionId === 'string') safe.myGuessOptionId = ownGuess.optionId;
   if (state === 'guessing') {
-    safe.canGuess = viewerId !== recipientUserId;
+    safe.canGuess = viewerId !== recipientUserId && timeline.stagePhase === 'guess' && !allGuesses.some((guess) => guess.guesserUserId === viewerId && guess.correct === true);
     if (safe.canGuess) {
       const ids = allParticipantIds.filter((userId) => userId !== recipientUserId);
       const names = await getParticipantNames(eventId, ids);
@@ -180,10 +204,12 @@ const publicRound = async (
     }
   }
   if (state === 'results' || state === 'revealing') {
-    const guesserIds = guesses.flatMap((guess) => typeof guess.guesserUserId === 'string' ? [guess.guesserUserId] : []);
-    const guessedIds = guesses.flatMap((guess) => typeof guess.guessedUserId === 'string' ? [guess.guessedUserId] : []);
+    const result = await recordAt(vaultTable(), eventId, resultKey(party.sessionId, Number(round.roundNumber)));
+    const resultGuesses = Array.isArray(result?.guesses) ? result.guesses as Array<{ guesserUserId?: unknown; guessedUserId?: unknown }> : [];
+    const guesserIds = resultGuesses.flatMap((guess) => typeof guess.guesserUserId === 'string' ? [guess.guesserUserId] : []);
+    const guessedIds = resultGuesses.flatMap((guess) => typeof guess.guessedUserId === 'string' ? [guess.guessedUserId] : []);
     const names = await getParticipantNames(eventId, [...guesserIds, ...guessedIds]);
-    safe.guesses = guesses.flatMap((guess) => {
+    safe.guesses = resultGuesses.flatMap((guess) => {
       if (typeof guess.guesserUserId !== 'string' || typeof guess.guessedUserId !== 'string') return [];
       return [{ guesserName: names.get(guess.guesserUserId)!, guessedName: names.get(guess.guessedUserId)! }];
     });
@@ -214,10 +240,10 @@ const buildRoom = async (eventId: string, party: PartyRecord | undefined, record
     : undefined;
   const allRevealedRoundNumbers = new Set(revealedRounds.map((round) => round.roundNumber));
   const scoreRows = await queryPrefix(mainTable(), eventId, scorePrefix(party.sessionId));
-  const totals = new Map<string, number>();
+  const totals = new Map<string, number>(participants.map((userId): [string, number] => [userId, 0]));
   for (const row of scoreRows) {
     if (typeof row.userId !== 'string' || typeof row.roundNumber !== 'number' || !allRevealedRoundNumbers.has(row.roundNumber)) continue;
-    totals.set(row.userId, (totals.get(row.userId) ?? 0) + 1);
+    totals.set(row.userId, (totals.get(row.userId) ?? 0) + (typeof row.points === 'number' ? row.points : 1));
   }
   const leaderboard = [...totals].map(([userId, score]) => ({ displayName: names.get(userId) ?? 'Participant', score }))
     .sort((a, b) => b.score - a.score || a.displayName.localeCompare(b.displayName));
@@ -314,7 +340,7 @@ const startNextRound = async (eventId: string, record: Record<string, unknown>, 
           PK: `EVENT#${eventId}`, SK: roundKey(party.sessionId, roundNumber), entityType: 'REVEAL_PARTY_ROUND',
           sessionId: party.sessionId, drawId: party.drawId, roundNumber, recipientUserId, recipientName,
           ...(input.giftDescription?.trim() ? { giftDescription: input.giftDescription.trim() } : {}),
-          clues, state: 'guessing', createdAt: now,
+          clues, state: 'guessing', createdAt: now, stageVersion: 1,
         }, ConditionExpression: 'attribute_not_exists(PK)',
       } },
       { Update: {
@@ -338,10 +364,17 @@ const submitGuess = async (eventId: string, record: Record<string, unknown>, par
   }
   const round = await getRound(eventId, party.sessionId, party.currentRoundNumber);
   if (!round || round.state !== 'guessing') throw new AppError(409, 'GUESSING_CLOSED', 'This gift round is not accepting guesses.');
+  const timeline = stageForRound(round);
   if (round.recipientUserId === viewerId) throw new AppError(403, 'RECIPIENT_CANNOT_GUESS', 'The gift recipient cannot guess who gave their own gift.');
+  if (timeline.stagePhase !== 'guess') throw new AppError(409, 'GUESSING_CLOSED', 'Guesses are accepted only during a stage guessing window. Refresh the room for the current stage.');
+  const priorGuesses = await queryRoundGuesses(eventId, party.sessionId, party.currentRoundNumber);
+  if (priorGuesses.some((guess) => guess.guesserUserId === viewerId && guess.correct === true)) {
+    throw new AppError(409, 'GUESS_ALREADY_CORRECT', 'You already guessed correctly for this gift and cannot score again.');
+  }
   const candidates = party.recipientOrder.filter((userId) => userId !== round.recipientUserId);
   const guessedUserId = candidates.find((userId) => optionIdFor(party.sessionId, userId) === optionId);
   if (!guessedUserId) throw new AppError(400, 'INVALID_GUESS_OPTION', 'Choose an eligible participant from this round.');
+  const answerGiverUserId = await resolveGiverForRecipient(eventId, party.drawId, round.recipientUserId);
   const now = new Date().toISOString();
   try {
     await dynamo.send(new TransactWriteCommand({ TransactItems: [
@@ -365,9 +398,10 @@ const submitGuess = async (eventId: string, record: Record<string, unknown>, par
       } },
       { Put: {
         TableName: mainTable(), Item: {
-          PK: `EVENT#${eventId}`, SK: `${guessPrefix(party.sessionId, party.currentRoundNumber)}${viewerId}`,
+          PK: `EVENT#${eventId}`, SK: `${guessPrefix(party.sessionId, party.currentRoundNumber)}${timeline.stageNumber}#${viewerId}`,
           entityType: 'REVEAL_PARTY_GUESS', sessionId: party.sessionId, roundNumber: party.currentRoundNumber,
-          guesserUserId: viewerId, guessedUserId, optionId, updatedAt: now,
+          guesserUserId: viewerId, guessedUserId, optionId, stageNumber: timeline.stageNumber,
+          correct: guessedUserId === answerGiverUserId, updatedAt: now,
         },
       } },
     ] }));
@@ -389,6 +423,10 @@ const closeRound = async (eventId: string, record: Record<string, unknown>, part
   const roundNo = party.currentRoundNumber;
   if (party.state !== 'guessing' && party.state !== 'closing') throw new AppError(409, 'INVALID_PARTY_TRANSITION', 'Only an open guessing round can be closed.');
   if (party.state === 'guessing') {
+    const currentRound = await getRound(eventId, party.sessionId, roundNo);
+    if (currentRound?.stageVersion === 1 && stageForRound(currentRound).stagePhase !== 'ended') {
+      throw new AppError(409, 'ROUND_STILL_ACTIVE', 'The three clue and guessing stages must finish before the Host can close this round.');
+    }
     try {
       const now = new Date().toISOString();
       await dynamo.send(new TransactWriteCommand({ TransactItems: [
@@ -422,9 +460,15 @@ const closeRound = async (eventId: string, record: Record<string, unknown>, part
     const answer = {
       PK: `EVENT#${eventId}`, SK: resultKey(party.sessionId, roundNo), entityType: 'REVEAL_PARTY_PRIVATE_RESULT',
       sessionId: party.sessionId, roundNumber: roundNo, answerGiverUserId,
-      guesses: guesses.flatMap((guess) => typeof guess.guesserUserId === 'string' && typeof guess.guessedUserId === 'string'
-        ? [{ guesserUserId: guess.guesserUserId, guessedUserId: guess.guessedUserId, correct: guess.guessedUserId === answerGiverUserId }]
-        : []),
+      guesses: [...new Set(guesses.flatMap((guess) => typeof guess.guesserUserId === 'string' ? [guess.guesserUserId] : []))].flatMap((guesserUserId) => {
+        const attempts = guesses.filter((guess) => guess.guesserUserId === guesserUserId && typeof guess.guessedUserId === 'string')
+          .sort((a, b) => Number(a.stageNumber ?? 1) - Number(b.stageNumber ?? 1));
+        const earliestCorrect = attempts.find((guess) => guess.guessedUserId === answerGiverUserId);
+        const selected = earliestCorrect ?? attempts.at(-1);
+        return selected && typeof selected.guessedUserId === 'string'
+          ? [{ guesserUserId, guessedUserId: selected.guessedUserId, stageNumber: Number(selected.stageNumber ?? (round.stageVersion === 1 ? 1 : 3)), correct: selected.guessedUserId === answerGiverUserId }]
+          : [];
+      }),
       closedAt: new Date().toISOString(),
     };
     try {
@@ -495,7 +539,7 @@ const revealGiver = async (eventId: string, record: Record<string, unknown>, par
   if (!result || typeof result.answerGiverUserId !== 'string' || !Array.isArray(result.guesses) || !round) {
     throw new AppError(503, 'PARTY_RESULTS_UNAVAILABLE', 'The round answer is unavailable. The Host can retry the reveal.');
   }
-  const rawGuesses = result.guesses as Array<{ guesserUserId?: unknown; guessedUserId?: unknown; correct?: unknown }>;
+  const rawGuesses = result.guesses as Array<{ guesserUserId?: unknown; guessedUserId?: unknown; correct?: unknown; stageNumber?: unknown }>;
   const names = await getParticipantNames(eventId, [round.recipientUserId, result.answerGiverUserId, ...rawGuesses.flatMap((guess) => [
     ...(typeof guess.guesserUserId === 'string' ? [guess.guesserUserId] : []),
     ...(typeof guess.guessedUserId === 'string' ? [guess.guessedUserId] : []),
@@ -503,7 +547,8 @@ const revealGiver = async (eventId: string, record: Record<string, unknown>, par
   const publicResults: RevealPartyGuessResult[] = rawGuesses.flatMap((guess) => {
     if (typeof guess.guesserUserId !== 'string' || typeof guess.guessedUserId !== 'string') return [];
     const correct = guess.correct === true;
-    return [{ guesserName: names.get(guess.guesserUserId)!, guessedName: names.get(guess.guessedUserId)!, correct, pointsAwarded: correct ? 1 : 0 }];
+    const pointsAwarded = correct ? pointsForStage(Number(guess.stageNumber) || 3) : 0;
+    return [{ guesserName: names.get(guess.guesserUserId)!, guessedName: names.get(guess.guessedUserId)!, correct, pointsAwarded }];
   });
   const giverDisplayName = names.get(result.answerGiverUserId);
   if (!giverDisplayName) throw new AppError(409, 'PARTY_ANSWER_UNAVAILABLE', 'The giver display name is unavailable.');
@@ -512,7 +557,8 @@ const revealGiver = async (eventId: string, record: Record<string, unknown>, par
     try {
       await dynamo.send(new PutCommand({ TableName: mainTable(), Item: {
         PK: `EVENT#${eventId}`, SK: `${scorePrefix(party.sessionId)}${String(roundNo).padStart(6, '0')}#${guess.guesserUserId}`,
-        entityType: 'REVEAL_PARTY_POINT', sessionId: party.sessionId, roundNumber: roundNo, userId: guess.guesserUserId, points: 1,
+        entityType: 'REVEAL_PARTY_POINT', sessionId: party.sessionId, roundNumber: roundNo, userId: guess.guesserUserId,
+        points: pointsForStage(Number(rawGuesses.find((row) => row.guesserUserId === guess.guesserUserId)?.stageNumber) || 3),
       }, ConditionExpression: 'attribute_not_exists(PK)' }));
     } catch (error) {
       if (!(error instanceof Error) || error.name !== 'ConditionalCheckFailedException') throw error;
