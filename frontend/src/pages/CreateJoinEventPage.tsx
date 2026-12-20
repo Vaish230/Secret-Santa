@@ -1,13 +1,14 @@
 import { ArrowRight, Calendar, Gift, Link2, Sparkles, Users } from 'lucide-react';
-import type { CreateEventInput, EventSummary, OrganizationSummary } from '@sss/shared';
-import { useEffect, useState, type FormEvent } from 'react';
+import type { CreateEventInput, EventSummary } from '@sss/shared';
+import { useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { apiGet, apiPost } from '../api/client';
+import { apiPost } from '../api/client';
 import { Button } from '../components/ui/Button';
 import { Badge, Card } from '../components/ui/Card';
 import { WinterGiftIllustration } from '../components/ui/FestiveIllustrations';
 import { InputField, SelectField, TextAreaField } from '../components/ui/Input';
-import { EmptyState, ErrorState, LoadingState } from '../components/ui/StateDisplay';
+import { ErrorState } from '../components/ui/StateDisplay';
+import { eventDashboardUrl } from './event-route';
 
 const TONES = ['Professional & Warm', 'Light-hearted', 'Competitive', 'Mixed'] as const;
 const dateAfter = (days: number) => {
@@ -32,38 +33,18 @@ const inviteCodeFromInput = (input: string) => {
 export const CreateJoinEventPage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
-  const [organizationId, setOrganizationId] = useState('');
-  const [organizationsLoading, setOrganizationsLoading] = useState(true);
-  const [organizationsError, setOrganizationsError] = useState<string | null>(null);
   const [eventName, setEventName] = useState('');
   const [environment, setEnvironment] = useState('Corporate / Office');
   const [tone, setTone] = useState<(typeof TONES)[number]>('Professional & Warm');
   const [minBudget, setMinBudget] = useState('500');
   const [maxBudget, setMaxBudget] = useState('1000');
+  const [currency, setCurrency] = useState('INR');
   const [eventDate, setEventDate] = useState(() => dateAfter(30));
   const [participationDeadline, setParticipationDeadline] = useState(() => dateAfter(20));
   const [description, setDescription] = useState('');
   const [inviteLink, setInviteLink] = useState(() => searchParams.get('invite') ?? '');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const manageableOrganizations = organizations.filter((item) => item.role === 'organisation-administrator' || item.role === 'event-organizer');
-
-  useEffect(() => {
-    let active = true;
-    apiGet<OrganizationSummary[]>('/orgs')
-      .then((items) => {
-        if (!active) return;
-        setOrganizations(items);
-        const selectable = items.find((item) => item.role === 'organisation-administrator' || item.role === 'event-organizer');
-        if (selectable) setOrganizationId(selectable.id);
-      })
-      .catch((loadError: unknown) => {
-        if (active) setOrganizationsError(loadError instanceof Error ? loadError.message : 'Unable to load groups.');
-      })
-      .finally(() => { if (active) setOrganizationsLoading(false); });
-    return () => { active = false; };
-  }, []);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -77,11 +58,11 @@ export const CreateJoinEventPage = () => {
         participationDeadline,
         minBudget: Number(minBudget),
         maxBudget: Number(maxBudget),
+        currency,
         rules: `Environment: ${environment}\nTone: ${tone}`,
       };
-      const created = await apiPost<EventSummary>(`/orgs/${organizationId}/events`, input);
-      const organizationName = manageableOrganizations.find((item) => item.id === created.orgId)?.name ?? created.orgId;
-      navigate(`/events/${created.id}?orgId=${encodeURIComponent(created.orgId)}&orgName=${encodeURIComponent(organizationName)}`);
+      const created = await apiPost<EventSummary>('/events', input);
+      navigate(eventDashboardUrl(created));
     } catch (createError) {
       setError(createError instanceof Error ? createError.message : 'Unable to create event.');
     } finally {
@@ -99,8 +80,8 @@ export const CreateJoinEventPage = () => {
     setError(null);
     setSubmitting(true);
     try {
-      const joined = await apiPost<{ eventId: string; orgId: string; joined: true }>('/events/join', { inviteCode });
-      navigate(`/events/${joined.eventId}?orgId=${encodeURIComponent(joined.orgId)}`);
+      const joined = await apiPost<{ eventId: string; orgId?: string; joined: true }>('/events/join', { inviteCode });
+      navigate(eventDashboardUrl({ id: joined.eventId, ...(joined.orgId ? { orgId: joined.orgId } : {}) }));
     } catch (joinError) {
       setError(joinError instanceof Error ? joinError.message : 'Unable to join event.');
     } finally {
@@ -117,7 +98,7 @@ export const CreateJoinEventPage = () => {
             <span>Create or Join an Exchange</span>
           </h1>
           <p className="sss-page-subtitle">
-            Host a Secret Santa event for your office, friends, or family, or join one with an invitation
+            Host a Secret Santa event for your friends, family, or colleagues, or join one with an invitation
             link.
           </p>
         </div>
@@ -146,19 +127,12 @@ export const CreateJoinEventPage = () => {
                 Create a Secret Santa Event
               </h2>
               <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>
-                Set the event guidelines, budget, and tone for your group
+                Set the event details, budget, and tone
               </p>
             </div>
           </div>
 
           <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            {organizationsLoading ? <LoadingState label="Loading your groups…" /> : organizationsError ? <ErrorState message={organizationsError} /> : manageableOrganizations.length === 0 ? (
-              <EmptyState title="Create or join a group first" description="Choose a group for your office, friends, or family before starting an exchange." />
-            ) : (
-              <SelectField id="event-organization" label="Group" value={organizationId} onChange={(e) => setOrganizationId(e.target.value)} required>
-                {manageableOrganizations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </SelectField>
-            )}
             <InputField
               id="event-name"
               label="Event Name *"
@@ -167,9 +141,9 @@ export const CreateJoinEventPage = () => {
               required
             />
 
-            <SelectField
+              <SelectField
               id="event-env"
-              label="Environment"
+              label="Event Type"
               value={environment}
               onChange={(e) => setEnvironment(e.target.value)}
             >
@@ -181,7 +155,7 @@ export const CreateJoinEventPage = () => {
             </SelectField>
 
             <div className="sss-field">
-              <span className="sss-label">Group Tone</span>
+              <span className="sss-label">Event Tone</span>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
                 {TONES.map((item) => {
                   const selected = tone === item;
@@ -201,9 +175,7 @@ export const CreateJoinEventPage = () => {
 
             <div className="sss-grid-2" style={{ gap: '0.9rem' }}>
               <div className="sss-field">
-                <label className="sss-label" htmlFor="budget-min">
-                  Gift Budget Range (₹) *
-                </label>
+                <label className="sss-label" htmlFor="budget-min">Gift Budget Range *</label>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                   <input
                     id="budget-min"
@@ -223,6 +195,14 @@ export const CreateJoinEventPage = () => {
                     min={0}
                   />
                 </div>
+                <SelectField id="event-currency" label="Currency" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+                  <option value="INR">INR — Indian Rupee</option>
+                  <option value="USD">USD — US Dollar</option>
+                  <option value="CAD">CAD — Canadian Dollar</option>
+                  <option value="AUD">AUD — Australian Dollar</option>
+                  <option value="GBP">GBP — British Pound</option>
+                  <option value="EUR">EUR — Euro</option>
+                </SelectField>
               </div>
 
               <InputField
@@ -246,13 +226,13 @@ export const CreateJoinEventPage = () => {
 
             <TextAreaField
               id="event-description"
-              label="Event Guidelines & Description"
+              label="Event Theme & Description"
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
 
-            <Button type="submit" variant="primary" size="lg" style={{ width: '100%' }} disabled={submitting || organizationsLoading || !organizationId}>
+            <Button type="submit" variant="primary" size="lg" style={{ width: '100%' }} disabled={submitting}>
               <Sparkles size={17} />
               <span>{submitting ? 'Creating…' : 'Create Event'}</span>
             </Button>
@@ -306,7 +286,7 @@ export const CreateJoinEventPage = () => {
           <Card dark style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
             <WinterGiftIllustration style={{ width: 108, height: 108, flexShrink: 0 }} />
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-              <Badge tone="gold">Group Ready</Badge>
+            <Badge tone="gold">Ready to Share</Badge>
               <h3 style={{ fontSize: 'var(--text-lg)', color: '#fff' }}>
                 Built for Company Celebrations
               </h3>

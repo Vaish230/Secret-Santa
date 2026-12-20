@@ -8,6 +8,10 @@ import { assertLocalTestingConfiguration, LocalTokenService } from './modules/au
 import { handler as meHandler } from './modules/auth/me.handler';
 import { handler as eventHandler } from './modules/events/get.handler';
 import { handler as manageEventsHandler } from './modules/events/manage.handler';
+import { handler as matchingHandler } from './modules/events/matching.handler';
+import { handler as chatHandler } from './modules/events/chat.handler';
+import { handler as revealPartyHandler } from './modules/events/reveal-party.handler';
+import { handler as friendshipQuestionnaireHandler } from './modules/events/friendship-questionnaire.handler';
 import { handler as participantsHandler } from './modules/events/participants.handler';
 import { handler as questionnaireHandler } from './modules/events/questionnaire.handler';
 import { handler as healthHandler } from './modules/health/health.handler';
@@ -123,12 +127,23 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     return;
   }
 
-  const eventMatch = url.pathname.match(/^\/orgs\/([^/]+)\/events\/([^/]+)$/);
-  const manageEventMatch = url.pathname.match(/^\/orgs\/([^/]+)\/events\/([^/]+)\/manage$/);
-  const participantsMatch = url.pathname.match(/^\/orgs\/([^/]+)\/events\/([^/]+)\/participants(?:\/([^/]+))?$/);
-  const questionnaireMatch = url.pathname.match(/^\/orgs\/([^/]+)\/events\/([^/]+)\/questionnaire\/(definition|me)$/);
-  const eventInviteMatch = url.pathname.match(/^\/orgs\/([^/]+)\/events\/([^/]+)\/invite$/);
-  const eventCollectionMatch = url.pathname.match(/^\/orgs\/([^/]+)\/events$/);
+  const eventPrefix = '(?:/orgs/([^/]+))?';
+  const eventMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)$`));
+  const manageEventMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/manage$`));
+  const eventRevealMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/reveal/(start|complete)$`));
+  const revealPartyMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/reveal-party(?:/(start|guess|complete|rounds/(?:next|close|reveal)))?$`));
+  const friendshipQuestionnaireMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/friendship-questionnaire(?:/(responses|consent))?$`));
+  const restrictionItemMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/restrictions/([^/]+)/([^/]+)$`));
+  const restrictionsMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/restrictions$`));
+  const matchingGenerateMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/matching/generate$`));
+  const hostRematchMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/matching/host-inclusion-rematch$`));
+  const matchingMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/matching$`));
+  const chatMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/chat(?:/(unread|read))?$`));
+  const assignmentMeMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/assignment/me$`));
+  const participantsMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/participants(?:/([^/]+))?$`));
+  const questionnaireMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/questionnaire/(definition|me)$`));
+  const eventInviteMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/invite$`));
+  const eventCollectionMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events$`));
   const eventJoin = url.pathname === '/events/join';
   const orgMemberMatch = url.pathname.match(/^\/orgs\/([^/]+)\/members\/([^/]+)$/);
   const orgInviteMatch = url.pathname.match(/^\/orgs\/([^/]+)\/invitations\/([^/]+)$/);
@@ -138,7 +153,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   const isMe = url.pathname === '/me';
 
   const protectedPath =
-    isMe || isProfile || isOrgsRoot || isLocalSession || isLocalSignOut || Boolean(orgMemberMatch || orgInviteMatch || orgSubMatch || eventMatch || manageEventMatch || participantsMatch || questionnaireMatch || eventInviteMatch || eventCollectionMatch || eventJoin);
+    isMe || isProfile || isOrgsRoot || isLocalSession || isLocalSignOut || Boolean(orgMemberMatch || orgInviteMatch || orgSubMatch || eventMatch || manageEventMatch || eventRevealMatch || revealPartyMatch || friendshipQuestionnaireMatch || restrictionItemMatch || restrictionsMatch || matchingGenerateMatch || hostRematchMatch || matchingMatch || chatMatch || assignmentMeMatch || participantsMatch || questionnaireMatch || eventInviteMatch || eventCollectionMatch || eventJoin);
   if (!protectedPath) {
     sendJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: 'Route not found.' } });
     return;
@@ -167,8 +182,28 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     return;
   }
 
-  const pathParameters = questionnaireMatch
-    ? { orgId: pathValue(questionnaireMatch, 1), eventId: pathValue(questionnaireMatch, 2), scope: pathValue(questionnaireMatch, 3) }
+  const pathParameters = friendshipQuestionnaireMatch
+    ? { orgId: pathValue(friendshipQuestionnaireMatch, 1), eventId: pathValue(friendshipQuestionnaireMatch, 2) }
+    : revealPartyMatch
+    ? { orgId: pathValue(revealPartyMatch, 1), eventId: pathValue(revealPartyMatch, 2), action: pathValue(revealPartyMatch, 3) }
+    : eventRevealMatch
+    ? { orgId: pathValue(eventRevealMatch, 1), eventId: pathValue(eventRevealMatch, 2), action: pathValue(eventRevealMatch, 3) }
+    : restrictionItemMatch
+    ? { orgId: pathValue(restrictionItemMatch, 1), eventId: pathValue(restrictionItemMatch, 2), giverUserId: pathValue(restrictionItemMatch, 3), excludedUserId: pathValue(restrictionItemMatch, 4) }
+    : restrictionsMatch
+      ? { orgId: pathValue(restrictionsMatch, 1), eventId: pathValue(restrictionsMatch, 2) }
+      : matchingGenerateMatch
+        ? { orgId: pathValue(matchingGenerateMatch, 1), eventId: pathValue(matchingGenerateMatch, 2) }
+        : hostRematchMatch
+          ? { orgId: pathValue(hostRematchMatch, 1), eventId: pathValue(hostRematchMatch, 2) }
+        : matchingMatch
+          ? { orgId: pathValue(matchingMatch, 1), eventId: pathValue(matchingMatch, 2) }
+          : assignmentMeMatch
+            ? { orgId: pathValue(assignmentMeMatch, 1), eventId: pathValue(assignmentMeMatch, 2) }
+            : chatMatch
+              ? { orgId: pathValue(chatMatch, 1), eventId: pathValue(chatMatch, 2) }
+            : questionnaireMatch
+              ? { orgId: pathValue(questionnaireMatch, 1), eventId: pathValue(questionnaireMatch, 2), scope: pathValue(questionnaireMatch, 3) }
     : participantsMatch
       ? { orgId: pathValue(participantsMatch, 1), eventId: pathValue(participantsMatch, 2), ...(participantsMatch[3] ? { userId: pathValue(participantsMatch, 3) } : {}) }
     : manageEventMatch
@@ -176,7 +211,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     : eventInviteMatch
       ? { orgId: pathValue(eventInviteMatch, 1), eventId: pathValue(eventInviteMatch, 2) }
       : eventCollectionMatch
-        ? { orgId: pathValue(eventCollectionMatch, 1) }
+        ? { ...(eventCollectionMatch[1] ? { orgId: pathValue(eventCollectionMatch, 1) } : {}) }
         : eventMatch
     ? { orgId: pathValue(eventMatch, 1), eventId: pathValue(eventMatch, 2) }
     : orgMemberMatch
@@ -204,11 +239,19 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     ? meHandler
     : isProfile
       ? profileHandler
-      : questionnaireMatch
-        ? questionnaireHandler
+      : restrictionItemMatch || restrictionsMatch || matchingGenerateMatch || hostRematchMatch || matchingMatch || assignmentMeMatch
+        ? matchingHandler
+        : chatMatch
+          ? chatHandler
+        : questionnaireMatch
+          ? questionnaireHandler
         : participantsMatch
           ? participantsHandler
-      : manageEventMatch || eventInviteMatch || eventCollectionMatch || eventJoin
+      : friendshipQuestionnaireMatch
+        ? friendshipQuestionnaireHandler
+      : revealPartyMatch
+        ? revealPartyHandler
+      : manageEventMatch || eventRevealMatch || eventInviteMatch || eventCollectionMatch || eventJoin
         ? manageEventsHandler
         : eventMatch
         ? eventHandler

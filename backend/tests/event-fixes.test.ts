@@ -38,16 +38,17 @@ describe('event API fixes', () => {
     const send = vi.spyOn(dynamo, 'send');
     send.mockResolvedValueOnce({ Item: { eventId: 'event-1', orgId: 'org-1', status: 'active', expiresAt: Math.floor(Date.now() / 1000) + 60 } } as never);
     send.mockResolvedValueOnce({ Item: { id: 'event-1', orgId: 'org-1', name: 'Exchange', status: 'open', participationDeadline: '2099-12-20' } } as never);
-    send.mockResolvedValueOnce({} as never);
+    send.mockResolvedValueOnce({} as never); // host/participant lookup
+    send.mockResolvedValueOnce({} as never); // existing organization membership
     send.mockResolvedValueOnce({ Item: { name: 'Profile Name', email: 'private@example.com' } } as never);
     send.mockResolvedValueOnce({} as never);
 
     const result = await manageEvents(makeEvent({ method: 'POST', path: '/events/join', body: { inviteCode: 'CODE' } }));
     expect(result).toMatchObject({ eventId: 'event-1', orgId: 'org-1', joined: true });
-    const transaction = send.mock.calls[4]?.[0];
+    const transaction = send.mock.calls[5]?.[0];
     expect(transaction).toBeInstanceOf(TransactWriteCommand);
     expect((transaction as TransactWriteCommand).input.TransactItems).toEqual(expect.arrayContaining([
-      expect.objectContaining({ Update: expect.objectContaining({ Key: { PK: 'EVENT#event-1', SK: 'META' }, UpdateExpression: expect.stringContaining('participantVersion'), ConditionExpression: '#status = :open' }) }),
+      expect.objectContaining({ Update: expect.objectContaining({ Key: { PK: 'EVENT#event-1', SK: 'META' }, UpdateExpression: expect.stringContaining('participantVersion'), ConditionExpression: '#status = :open AND attribute_not_exists(activeDrawId)' }) }),
       expect.objectContaining({ Put: expect.objectContaining({ Item: expect.objectContaining({ PK: 'EVENT#event-1', SK: 'PARTICIPANT#user-a', displayName: 'Profile Name' }) }) }),
       expect.objectContaining({ Put: expect.objectContaining({ Item: expect.objectContaining({ PK: 'ORG#org-1', SK: 'MEMBER#user-a', name: 'Profile Name', role: 'participant', GSI1PK: 'USER#user-a' }) }) }),
     ]));
@@ -61,11 +62,12 @@ describe('event API fixes', () => {
     send.mockResolvedValueOnce({ Item: { eventId: 'event-1', orgId: 'org-1', status: 'active', expiresAt: Math.floor(Date.now() / 1000) + 60 } } as never);
     send.mockResolvedValueOnce({ Item: { id: 'event-1', orgId: 'org-1', name: 'Exchange', status: 'open', participationDeadline: '2099-12-20' } } as never);
     send.mockResolvedValueOnce({} as never);
+    send.mockResolvedValueOnce({} as never);
     send.mockResolvedValueOnce({ Item: { email: 'private@example.com' } } as never);
     send.mockResolvedValueOnce({} as never);
 
     await manageEvents(makeEvent({ method: 'POST', path: '/events/join', body: { inviteCode: 'CODE' }, name: null }));
-    const transaction = send.mock.calls[4]?.[0] as TransactWriteCommand;
+    const transaction = send.mock.calls[5]?.[0] as TransactWriteCommand;
     const participantRecord = transaction.input.TransactItems?.find((item) => 'Put' in item && item.Put?.Item?.SK === 'PARTICIPANT#user-a');
     expect(participantRecord && 'Put' in participantRecord ? participantRecord.Put?.Item : undefined).not.toHaveProperty('displayName');
   });
@@ -86,18 +88,25 @@ describe('event API fixes', () => {
     process.env.MAIN_TABLE_NAME = 'test-main';
     const send = vi.spyOn(dynamo, 'send');
     send.mockResolvedValueOnce({ Item: { role: 'organisation-administrator' } } as never);
+    send.mockResolvedValueOnce({ Item: { name: 'Host Display Name' } } as never);
     send.mockResolvedValueOnce({} as never);
     const created = await manageEvents(makeEvent({ method: 'POST', path: '/orgs/org-1/events', params: { orgId: 'org-1' }, body: {
       name: 'Exchange', eventDate: '2099-12-25', participationDeadline: '2099-12-20', minBudget: 10, maxBudget: 20,
     } })) as Record<string, unknown>;
     expect(created.eventDate).toBe('2099-12-25');
     expect(created.participationDeadline).toBe('2099-12-20');
+    const creationTransaction = send.mock.calls[2]?.[0] as TransactWriteCommand;
+    expect(creationTransaction.input.TransactItems).toEqual(expect.arrayContaining([
+      expect.objectContaining({ Put: expect.objectContaining({ Item: expect.objectContaining({ SK: 'PARTICIPANT#user-a', displayName: 'Host Display Name', questionnaireStatus: 'NOT_STARTED' }) }) }),
+    ]));
 
     send.mockReset();
+    send.mockResolvedValueOnce({ Item: { id: 'event-1', orgId: 'org-1', ownerUserId: 'user-a', name: 'Exchange', status: 'open', eventDate: '2099-12-25', participationDeadline: '2099-12-20', minBudget: 10, maxBudget: 40, currency: 'INR', createdAt: '2026-12-01T00:00:00Z', activeDrawId: 'existing-draw' } } as never);
     send.mockResolvedValueOnce({ Item: { role: 'organisation-administrator' } } as never);
-    send.mockResolvedValueOnce({ Item: { id: 'event-1', orgId: 'org-1', ownerUserId: 'user-a', name: 'Exchange', status: 'open', eventDate: '2099-12-25', participationDeadline: '2099-12-20', minBudget: 10, maxBudget: 40, createdAt: '2026-12-01T00:00:00Z' } } as never);
-    send.mockResolvedValueOnce({} as never);
+    send.mockResolvedValueOnce({ Item: { userId: 'user-a' } } as never);
     send.mockResolvedValueOnce({ Count: 3 } as never);
+    send.mockResolvedValueOnce({ Item: { userId: 'user-a', displayName: 'Host Display Name' } } as never);
+    send.mockResolvedValueOnce({ Item: { name: 'Host Display Name' } } as never);
     const retrieved = await getEvent(makeEvent({ method: 'GET', path: '/orgs/org-1/events/event-1', params: { orgId: 'org-1', eventId: 'event-1' } }));
     expect(retrieved).toMatchObject({ eventDate: '2099-12-25', participationDeadline: '2099-12-20', participantCount: 3, minBudget: 10, maxBudget: 40, canManage: true });
     expect(retrieved).not.toHaveProperty('startsAt');
@@ -119,6 +128,7 @@ describe('event API fixes', () => {
     send.mockResolvedValueOnce({ Items: [] } as never);
     send.mockResolvedValueOnce({ Items: [] } as never);
     send.mockResolvedValueOnce({} as never);
+    send.mockResolvedValueOnce({ Items: [] } as never);
     await manageEvents(makeEvent({ method: 'DELETE', path: '/orgs/org-1/events/event-1/manage', params: { orgId: 'org-1', eventId: 'event-1' }, groups: ['PlatformAdministrator'] }));
     const deletion = send.mock.calls[3]?.[0];
     expect(deletion?.input).toMatchObject({
@@ -211,19 +221,21 @@ describe('event API fixes', () => {
     const send = vi.spyOn(dynamo, 'send');
     send.mockResolvedValueOnce({ Item: { role: 'event-organizer' } } as never);
     send.mockResolvedValueOnce({ Items: [
-      { id: 'owned', orgId: 'org-1', ownerUserId: 'user-a', name: 'Owned Exchange', eventDate: '2099-12-25', participationDeadline: '2099-12-20', minBudget: 10, maxBudget: 40, status: 'open', createdAt: '2026-12-01T00:00:00Z' },
+      { id: 'owned', orgId: 'org-1', ownerUserId: 'user-a', activeDrawId: 'existing-draw', name: 'Owned Exchange', eventDate: '2099-12-25', participationDeadline: '2099-12-20', minBudget: 10, maxBudget: 40, status: 'open', createdAt: '2026-12-01T00:00:00Z' },
       { id: 'others', orgId: 'org-1', ownerUserId: 'another-user', name: 'Other Exchange', eventDate: '2099-12-25', participationDeadline: '2099-12-20', minBudget: 10, maxBudget: 40, status: 'open', createdAt: '2026-12-01T00:00:00Z' },
     ] } as never);
-    send.mockResolvedValueOnce({} as never);
+    send.mockResolvedValueOnce({ Item: { userId: 'user-a' } } as never);
     send.mockResolvedValueOnce({} as never);
     send.mockResolvedValueOnce({ Count: 3 } as never);
+    send.mockResolvedValueOnce({ Item: { name: 'Host Name' } } as never);
+    send.mockResolvedValueOnce({ Item: { userId: 'user-a', displayName: 'Host Name' } } as never);
 
     const result = await manageEvents(makeEvent({ method: 'GET', path: '/orgs/org-1/events', params: { orgId: 'org-1' } }));
     expect(result).toEqual([expect.objectContaining({
       id: 'owned', name: 'Owned Exchange', orgId: 'org-1', eventDate: '2099-12-25',
       participationDeadline: '2099-12-20', participantCount: 3, canManage: true,
     })]);
-    expect(send).toHaveBeenCalledTimes(5);
+    expect(send).toHaveBeenCalledTimes(7);
   });
 
   it('rejects event listing for a user without organization membership', async () => {

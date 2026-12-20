@@ -1,4 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { UserProfile } from '@sss/shared';
+import { apiGet, apiPatch } from '../api/client';
 import { authConfigError, authConfigured, localTestMode, requireAuthConfiguration } from './config';
 import { restoreLocalSession, signOutLocalSession } from './local-session';
 import { getCurrentAccessToken } from './token';
@@ -28,6 +30,21 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [status, setStatus] = useState<AuthStatus>(localTestMode || authConfigured ? 'loading' : 'unauthenticated');
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authError, setAuthError] = useState<string | null>(localTestMode ? null : authConfigError ?? null);
+  const syncedCognitoUsersRef = useRef<Set<string>>(new Set());
+
+  const ensureCognitoProfileName = useCallback(async (userId: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed || syncedCognitoUsersRef.current.has(userId)) return;
+    syncedCognitoUsersRef.current.add(userId);
+    try {
+      const profile = await apiGet<UserProfile>('/me/profile');
+      if (!profile.name?.trim()) {
+        await apiPatch<UserProfile>('/me/profile', { name: trimmed });
+      }
+    } catch {
+      syncedCognitoUsersRef.current.delete(userId);
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     if (localTestMode) {
@@ -85,6 +102,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setUser(restoredUser);
       setStatus('authenticated');
       setAuthError(null);
+      if (name) {
+        void ensureCognitoProfileName(current.userId, name);
+      }
       return restoredUser;
     } catch (error) {
       setUser(null);
@@ -92,7 +112,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setAuthError(error instanceof Error ? error.message : 'Could not restore your sign-in session.');
       return null;
     }
-  }, []);
+  }, [ensureCognitoProfileName]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void refresh(); }, 0);

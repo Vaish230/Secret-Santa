@@ -13,22 +13,30 @@ import {
   Star,
   Users,
 } from 'lucide-react';
-import type { EventInvitation, EventParticipant, EventQuestionnaireAnswerResponse, EventQuestionnaireAnswers, EventSummary, OrganizationSummary, QuestionnaireCustomAnswer, QuestionnaireCustomQuestion, QuestionnaireCustomQuestionType, UpdateEventInput } from '@sss/shared';
-import { useCallback, useEffect, useReducer, useState, type FormEvent } from 'react';
+import type { EventInvitation, EventMatchingStatus, EventParticipant, EventQuestionnaireAnswerResponse, EventQuestionnaireAnswers, EventRestriction, EventSummary, OrganizationSummary, QuestionnaireCustomAnswer, QuestionnaireCustomQuestion, QuestionnaireCustomQuestionType, UpdateEventInput } from '@sss/shared';
+import { useCallback, useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { useNavigate } from 'react-router';
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import { Button, LinkButton } from '../components/ui/Button';
 import { Badge, Card } from '../components/ui/Card';
 import { InputField, TextAreaField } from '../components/ui/Input';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/StateDisplay';
+import { HostIdentity } from '../components/HostIdentity';
 import { GiftProfileView } from './GiftProfileView';
+import { AnonymousChatPage } from './AnonymousChatPage';
+import { eventApiPath, eventDashboardUrl, eventRevealUrl } from './event-route';
+import { RevealPartyRoom } from './RevealPartyRoom';
+import { FriendshipQuestionnairePage } from './FriendshipQuestionnairePage';
+import { shouldShowNewChatToast, totalUnreadMessages } from './unread-chat-notifications';
 import { dashboardTabUrl, EMPTY_QUESTIONNAIRE_ANSWERS, hydrateQuestionnaireAnswers, initialQuestionnaireProfileUiState, questionnaireAnswerInput, questionnaireProfileUiReducer, questionnaireViewMode, visibleLegacyQuestionnaireAnswers } from './questionnaire-profile';
 
 type DashboardTab =
   | 'overview'
   | 'participants'
   | 'questionnaire'
+  | 'friendship'
   | 'restrictions'
   | 'assignments'
   | 'gift-ideas'
@@ -67,6 +75,7 @@ const SIDEBAR_ITEMS: { id: DashboardTab; label: string; icon: typeof LayoutDashb
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'participants', label: 'Participants', icon: Users },
   { id: 'questionnaire', label: 'Questionnaire', icon: ClipboardList },
+  { id: 'friendship', label: 'Friendship Clues', icon: Sparkles },
   { id: 'restrictions', label: 'Restrictions', icon: ShieldAlert },
   { id: 'assignments', label: 'Assignments', icon: Gift },
   { id: 'gift-ideas', label: 'Gift Ideas', icon: Sparkles },
@@ -77,6 +86,7 @@ const SIDEBAR_ITEMS: { id: DashboardTab; label: string; icon: typeof LayoutDashb
 
 export const EventDashboardPage = () => {
   const { eventId } = useParams();
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const requestedOrgId = searchParams.get('orgId');
@@ -91,16 +101,34 @@ export const EventDashboardPage = () => {
   const [inviteLoading, setInviteLoading] = useState(false);
   const [participantsLoading, setParticipantsLoading] = useState(false);
   const [participants, setParticipants] = useState<EventParticipant[]>([]);
+  const [myQuestionnaireStatus, setMyQuestionnaireStatus] = useState<'NOT_STARTED' | 'SUBMITTED' | null>(null);
   const [answers, setAnswers] = useState<EventQuestionnaireAnswers>(EMPTY_QUESTIONNAIRE_ANSWERS);
   const [giftProfileState, dispatchGiftProfile] = useReducer(questionnaireProfileUiReducer, initialQuestionnaireProfileUiState);
   const [customQuestions, setCustomQuestions] = useState<QuestionnaireCustomQuestion[]>([]);
   const [customQuestionDraft, setCustomQuestionDraft] = useState<CustomQuestionDraft[]>([]);
   const [questionnaireLoading, setQuestionnaireLoading] = useState(false);
   const [questionnaireSaving, setQuestionnaireSaving] = useState(false);
+  const [restrictions, setRestrictions] = useState<EventRestriction[]>([]);
+  const [restrictionsLoading, setRestrictionsLoading] = useState(false);
+  const [restrictionsSaving, setRestrictionsSaving] = useState(false);
+  const [restrictionGiverId, setRestrictionGiverId] = useState('');
+  const [restrictionExcludedId, setRestrictionExcludedId] = useState('');
+  const [restrictionMutual, setRestrictionMutual] = useState(true);
+  const [matchingStatus, setMatchingStatus] = useState<EventMatchingStatus | null>(null);
+  const [matchingLoading, setMatchingLoading] = useState(false);
+  const [matchingGenerating, setMatchingGenerating] = useState(false);
   const [editForm, setEditForm] = useState<UpdateEventInput | null>(null);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [chatToast, setChatToast] = useState(false);
+  const previousUnread = useRef<number | null>(null);
+  const unreadPollInFlight = useRef(false);
+  const updateRevealState = useCallback((state: EventSummary['revealState']) => {
+    setEvent((current) => current && current.id === eventId ? { ...current, revealState: state } : current);
+  }, [eventId]);
 
   const changeTab = (tab: DashboardTab) => {
     setActiveTab(tab);
+    if (tab === 'gift-chat') setChatToast(false);
     window.history.replaceState(window.history.state, '', dashboardTabUrl(window.location.href, tab));
   };
 
@@ -118,18 +146,25 @@ export const EventDashboardPage = () => {
           `/orgs/${encodeURIComponent(requestedOrgId)}/events/${encodeURIComponent(eventId)}`,
         );
         setEvent(found);
-        setOrganizationName(searchParams.get('orgName') ?? found.orgId);
+        setOrganizationName(searchParams.get('orgName') ?? found.orgId ?? '');
       } else {
-        const orgs = await apiGet<OrganizationSummary[]>('/orgs');
-        const grouped = await Promise.all(orgs.map(async (organization) => ({
-          name: organization.name,
-          events: await apiGet<EventSummary[]>(`/orgs/${encodeURIComponent(organization.id)}/events`),
-        })));
-        const match = grouped.flatMap((group) => group.events.map((item) => ({ ...item, organizationName: group.name })))
-          .find((item) => item.id === eventId);
-        if (!match) throw new Error('Event not found or you do not have access to it.');
-        setEvent(match);
-        setOrganizationName(match.organizationName);
+        try {
+          const standalone = await apiGet<EventSummary>(`/events/${encodeURIComponent(eventId)}`);
+          setEvent(standalone);
+          setOrganizationName('');
+        } catch {
+          // Older group-linked URLs may not have carried orgId; retain their previous lookup path.
+          const orgs = await apiGet<OrganizationSummary[]>('/orgs');
+          const grouped = await Promise.all(orgs.map(async (organization) => ({
+            name: organization.name,
+            events: await apiGet<EventSummary[]>(`/orgs/${encodeURIComponent(organization.id)}/events`),
+          })));
+          const match = grouped.flatMap((group) => group.events.map((item) => ({ ...item, organizationName: group.name })))
+            .find((item) => item.id === eventId);
+          if (!match) throw new Error('Event not found or you do not have access to it.');
+          setEvent(match);
+          setOrganizationName(match.organizationName);
+        }
       }
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Unable to load event.');
@@ -141,12 +176,58 @@ export const EventDashboardPage = () => {
 
   useEffect(() => { void loadEvent(); }, [loadEvent]);
 
+  useEffect(() => { previousUnread.current = null; setUnreadChatCount(0); setChatToast(false); }, [event?.id]);
+
+  useEffect(() => {
+    if (!event?.isParticipant) return;
+    let active = true;
+    const pollUnread = async () => {
+      if (unreadPollInFlight.current) return;
+      unreadPollInFlight.current = true;
+      try {
+        const result = await apiGet<{ unread: Array<{ relationship: string; count: number }> }>(
+          eventApiPath(event, '/chat/unread'),
+        );
+        if (!active) return;
+        const total = totalUnreadMessages(result.unread);
+        const previous = previousUnread.current;
+        previousUnread.current = total;
+        setUnreadChatCount(total);
+        if (shouldShowNewChatToast(previous, total, activeTab === 'gift-chat')) {
+          setChatToast(true);
+          window.setTimeout(() => setChatToast(false), 4500);
+        }
+      } catch {
+        if (active) setUnreadChatCount(0);
+      } finally {
+        unreadPollInFlight.current = false;
+      }
+    };
+    void pollUnread();
+    const timer = window.setInterval(() => void pollUnread(), 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [event?.id, event?.orgId, event?.isParticipant, activeTab]);
+
+  useEffect(() => {
+    if (!event?.isParticipant) {
+      setMyQuestionnaireStatus(null);
+      return;
+    }
+    let active = true;
+    setMyQuestionnaireStatus(null);
+    apiGet<{ questionnaireStatus: 'NOT_STARTED' | 'SUBMITTED' }>(
+      eventApiPath(event, '/participants/me'),
+    ).then((result) => { if (active) setMyQuestionnaireStatus(result.questionnaireStatus); })
+      .catch(() => { if (active) setMyQuestionnaireStatus(null); });
+    return () => { active = false; };
+  }, [event?.id, event?.orgId, event?.isParticipant]);
+
   useEffect(() => {
     if (activeTab !== 'participants' || !event) return;
     let active = true;
     setParticipantsLoading(true);
     apiGet<{ participants?: EventParticipant[] }>(
-      `/orgs/${encodeURIComponent(event.orgId)}/events/${encodeURIComponent(event.id)}/participants`,
+      eventApiPath(event, '/participants'),
     ).then((result) => { if (active) setParticipants(result.participants ?? []); })
       .catch((loadError: unknown) => { if (active) setError(loadError instanceof Error ? loadError.message : 'Unable to load participants.'); })
       .finally(() => { if (active) setParticipantsLoading(false); });
@@ -160,7 +241,7 @@ export const EventDashboardPage = () => {
     setError(null);
     dispatchGiftProfile({ type: 'loaded', hasSavedAnswers: false });
     setAnswers(EMPTY_QUESTIONNAIRE_ANSWERS);
-    const basePath = `/orgs/${encodeURIComponent(event.orgId)}/events/${encodeURIComponent(event.id)}`;
+    const basePath = eventApiPath(event);
     const loads: Promise<unknown>[] = [apiGet<{ questions: QuestionnaireCustomQuestion[] }>(`${basePath}/questionnaire/definition`)];
     if (event.isParticipant) {
       loads.push(apiGet<{ answers: EventQuestionnaireAnswerResponse | null }>(`${basePath}/questionnaire/me`));
@@ -192,6 +273,51 @@ export const EventDashboardPage = () => {
     });
   }, [event]);
 
+  useEffect(() => {
+    if (activeTab !== 'restrictions' || !event || !event.canManage) return;
+    let active = true;
+    setRestrictionsLoading(true);
+    setError(null);
+    const basePath = eventApiPath(event);
+    Promise.all([
+      apiGet<{ participants?: EventParticipant[] }>(`${basePath}/participants`),
+      apiGet<{ restrictions: EventRestriction[] }>(`${basePath}/restrictions`),
+      apiGet<EventMatchingStatus>(`${basePath}/matching`),
+    ]).then(([participantResult, restrictionResult, statusResult]) => {
+      if (!active) return;
+      const list = participantResult.participants ?? [];
+      setParticipants(list);
+      setRestrictions(restrictionResult.restrictions ?? []);
+      setMatchingStatus(statusResult);
+      setEvent((current) => current && current.hasAssignments !== statusResult.generated ? { ...current, hasAssignments: statusResult.generated } : current);
+      const selectable = list.filter((item): item is EventParticipant & { userId: string } => Boolean(item.userId));
+      setRestrictionGiverId((current) => selectable.some((item) => item.userId === current) ? current : selectable[0]?.userId ?? '');
+      setRestrictionExcludedId((current) => selectable.some((item) => item.userId === current) ? current : selectable[1]?.userId ?? selectable[0]?.userId ?? '');
+    }).catch((loadError: unknown) => {
+      if (active) setError(loadError instanceof Error ? loadError.message : 'Unable to load restrictions.');
+    }).finally(() => { if (active) setRestrictionsLoading(false); });
+    return () => { active = false; };
+  }, [activeTab, event?.id, event?.orgId, event?.canManage]);
+
+  useEffect(() => {
+    if (activeTab !== 'assignments' || !event || !event.canManage) return;
+    let active = true;
+    setMatchingLoading(true);
+    setError(null);
+    const basePath = eventApiPath(event);
+    apiGet<EventMatchingStatus>(`${basePath}/matching`)
+      .then((statusResult) => {
+        if (!active) return;
+        setMatchingStatus(statusResult);
+        setEvent((current) => current && current.hasAssignments !== statusResult.generated ? { ...current, hasAssignments: statusResult.generated } : current);
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(loadError instanceof Error ? loadError.message : 'Unable to load matching status.');
+      })
+      .finally(() => { if (active) setMatchingLoading(false); });
+    return () => { active = false; };
+  }, [activeTab, event?.id, event?.orgId, event?.canManage]);
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!event || !editForm) return;
@@ -199,7 +325,7 @@ export const EventDashboardPage = () => {
     setError(null);
     try {
       const updated = await apiPatch<Partial<EventSummary>>(
-        `/orgs/${encodeURIComponent(event.orgId)}/events/${encodeURIComponent(event.id)}/manage`,
+        eventApiPath(event, '/manage'),
         editForm,
       );
       setEvent((current) => current ? { ...current, ...updated } : current);
@@ -217,7 +343,7 @@ export const EventDashboardPage = () => {
     setError(null);
     try {
       const invitation = await apiPost<EventInvitation>(
-        `/orgs/${encodeURIComponent(event.orgId)}/events/${encodeURIComponent(event.id)}/invite`, {},
+        eventApiPath(event, '/invite'), {},
       );
       const link = `${window.location.origin}/events/new?invite=${encodeURIComponent(invitation.inviteCode)}`;
       if (!navigator.clipboard) throw new Error(`Clipboard unavailable. Invitation code: ${invitation.inviteCode}`);
@@ -235,7 +361,7 @@ export const EventDashboardPage = () => {
     setSaving(true);
     setError(null);
     try {
-      await apiDelete(`/orgs/${encodeURIComponent(event.orgId)}/events/${encodeURIComponent(event.id)}/manage`);
+      await apiDelete(eventApiPath(event, '/manage'));
       navigate('/events');
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : 'Unable to delete event.');
@@ -248,7 +374,7 @@ export const EventDashboardPage = () => {
     if (!event || !window.confirm('Remove this participant from the event? Their private questionnaire response will also be deleted.')) return;
     setError(null);
     try {
-      await apiDelete(`/orgs/${encodeURIComponent(event.orgId)}/events/${encodeURIComponent(event.id)}/participants/${encodeURIComponent(userId)}`);
+      await apiDelete(eventApiPath(event, `/participants/${encodeURIComponent(userId)}`));
       setParticipants((current) => current.filter((participant) => participant.userId !== userId));
       setEvent((current) => current ? { ...current, participantCount: Math.max(0, current.participantCount - 1) } : current);
       setActionNotice('Participant removed.');
@@ -271,13 +397,14 @@ export const EventDashboardPage = () => {
     setQuestionnaireSaving(true);
     setError(null);
     try {
-      const basePath = `/orgs/${encodeURIComponent(event.orgId)}/events/${encodeURIComponent(event.id)}`;
+      const basePath = eventApiPath(event);
       const result = await apiPut<{ answers: EventQuestionnaireAnswers }>(`${basePath}/questionnaire/me`, questionnaireAnswerInput(answers));
       setAnswers(result.answers);
+      setMyQuestionnaireStatus('SUBMITTED');
       dispatchGiftProfile({ type: 'saved' });
       setActionNotice('Your Gift Profile has been saved.');
       if (event.canManage) {
-        void apiGet<{ participants?: EventParticipant[] }>(`/orgs/${encodeURIComponent(event.orgId)}/events/${encodeURIComponent(event.id)}/participants`)
+        void apiGet<{ participants?: EventParticipant[] }>(eventApiPath(event, '/participants'))
           .then((result) => setParticipants(result.participants ?? []))
           .catch(() => undefined);
       }
@@ -295,7 +422,7 @@ export const EventDashboardPage = () => {
         .map((question) => ({ ...question, prompt: question.prompt.trim() }))
         .filter((question) => question.prompt.length > 0);
       const result = await apiPut<{ questions: QuestionnaireCustomQuestion[] }>(
-        `/orgs/${encodeURIComponent(event.orgId)}/events/${encodeURIComponent(event.id)}/questionnaire/definition`,
+        eventApiPath(event, '/questionnaire/definition'),
         { questions },
       );
       setCustomQuestions(result.questions);
@@ -306,6 +433,86 @@ export const EventDashboardPage = () => {
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Unable to save custom questions.');
     } finally { setQuestionnaireSaving(false); }
+  };
+
+  const handleAddRestriction = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!event) return;
+    if (!restrictionGiverId || !restrictionExcludedId) {
+      setError('Select two participants to add a restriction.');
+      return;
+    }
+    setRestrictionsSaving(true);
+    setError(null);
+    setActionNotice(null);
+    try {
+      const basePath = eventApiPath(event);
+      const result = await apiPost<{ restrictions: EventRestriction[] }>(`${basePath}/restrictions`, {
+        giverUserId: restrictionGiverId,
+        excludedUserId: restrictionExcludedId,
+        mutual: restrictionMutual,
+      });
+      setRestrictions(result.restrictions ?? []);
+      setMatchingStatus((current) => current ? { ...current, exclusionCount: result.restrictions.length } : current);
+      setActionNotice('Restriction added.');
+    } catch (restrictionError) {
+      setError(restrictionError instanceof Error ? restrictionError.message : 'Unable to add restriction.');
+    } finally { setRestrictionsSaving(false); }
+  };
+
+  const handleRemoveRestriction = async (giverUserId: string, excludedUserId: string) => {
+    if (!event) return;
+    setRestrictionsSaving(true);
+    setError(null);
+    setActionNotice(null);
+    try {
+      const basePath = eventApiPath(event);
+      await apiDelete(`${basePath}/restrictions/${encodeURIComponent(giverUserId)}/${encodeURIComponent(excludedUserId)}`);
+      setRestrictions((current) => current.filter((item) => !(item.giverUserId === giverUserId && item.excludedUserId === excludedUserId)));
+      setMatchingStatus((current) => current ? { ...current, exclusionCount: Math.max(0, current.exclusionCount - 1) } : current);
+      setActionNotice('Restriction removed.');
+    } catch (restrictionError) {
+      setError(restrictionError instanceof Error ? restrictionError.message : 'Unable to remove restriction.');
+    } finally { setRestrictionsSaving(false); }
+  };
+
+  const handleGenerateMatching = async () => {
+    if (!event) return;
+    if (!window.confirm('Generate Secret Santa matching now? Once generated, participants and restrictions are locked and pairings remain private.')) return;
+    setMatchingGenerating(true);
+    setError(null);
+    setActionNotice(null);
+    try {
+      const basePath = eventApiPath(event);
+      const statusResult = await apiPost<EventMatchingStatus>(`${basePath}/matching/generate`, {});
+      setMatchingStatus(statusResult);
+      setEvent((current) => current ? { ...current, hasAssignments: statusResult.generated } : current);
+      setActionNotice('Secret Santa matching generated! Each participant can now view their own private assignment.');
+    } catch (matchError) {
+      setError(matchError instanceof Error ? matchError.message : 'Unable to generate Secret Santa matching.');
+    } finally { setMatchingGenerating(false); }
+  };
+
+  const handleHostInclusionRematch = async () => {
+    if (!event || !matchingStatus?.hostRematchRequired) return;
+    const approved = window.confirm(
+      'The Host is missing from the active draw. Including the Host requires generating a complete replacement draw. All previous assignments will be replaced only if the new draw succeeds. Continue?',
+    );
+    if (!approved) return;
+    setMatchingGenerating(true);
+    setError(null);
+    setActionNotice(null);
+    try {
+      const basePath = eventApiPath(event);
+      const status = await apiPost<EventMatchingStatus>(`${basePath}/matching/host-inclusion-rematch`, { confirmReplaceExistingDraw: true });
+      setMatchingStatus(status);
+      setActionNotice('The replacement draw including the Host is active. Participants can now reveal assignments from the new draw.');
+      setEvent((current) => current ? { ...current, hasAssignments: status.generated } : current);
+      const roster = await apiGet<{ participants?: EventParticipant[] }>(`${basePath}/participants`);
+      setParticipants(roster.participants ?? []);
+    } catch (rematchError) {
+      setError(rematchError instanceof Error ? rematchError.message : 'Unable to include the Host in a replacement draw.');
+    } finally { setMatchingGenerating(false); }
   };
 
   if (loading) return <LoadingState label="Loading event details…" />;
@@ -320,16 +527,37 @@ export const EventDashboardPage = () => {
             <h1 className="sss-page-title">Event Dashboard</h1>
             <Badge tone="active">{event.status}</Badge>
           </div>
-          <p className="sss-page-subtitle">
-            {event.name} · {organizationName}
-          </p>
+          <p className="sss-page-subtitle">{event.name}{organizationName ? ` · ${organizationName}` : ''}</p>
         </div>
 
-        <Button variant="outline" disabled title="Assignments are not implemented yet.">
-          <Eye size={16} />
-          <span>Assignments unavailable</span>
-        </Button>
+        {event.hasAssignments && event.isParticipant && (event.revealState === 'revealed' || event.revealState === 'completed') ? (
+          <LinkButton to={eventDashboardUrl(event, { orgName: organizationName, tab: 'reveal-party' })} variant="primary">
+            <Eye size={16} />
+            <span>Open Reveal Party</span>
+          </LinkButton>
+        ) : event.hasAssignments ? (
+          <Button variant="outline" disabled title={event.isParticipant ? event.revealState === 'not_started' ? 'Assignments are private until the Host starts Reveal Party.' : 'Reveal status is unavailable; refresh the event before viewing an assignment.' : 'Only joined participants receive an assignment.'}>
+            <Eye size={16} />
+            <span>{event.isParticipant ? event.revealState === 'not_started' ? 'Waiting for Reveal Party' : 'Reveal status unavailable' : 'Matching generated'}</span>
+          </Button>
+        ) : (
+          <Button variant="outline" onClick={() => changeTab('assignments')}>
+            <Eye size={16} />
+            <span>Assignments</span>
+          </Button>
+        )}
       </div>
+
+      {event.isParticipant && myQuestionnaireStatus === 'NOT_STARTED' && (
+        <Card role="status" style={{ marginBottom: '1rem', background: 'var(--color-ice-50)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <p style={{ margin: 0, color: 'var(--color-navy-900)' }}>
+              Your gift-preference questionnaire is incomplete. You can complete it any time; it is not required to join or generate matching.
+            </p>
+            <Button type="button" variant="primary" onClick={() => changeTab('questionnaire')}>Complete questionnaire</Button>
+          </div>
+        </Card>
+      )}
 
       <div
         style={{
@@ -351,6 +579,7 @@ export const EventDashboardPage = () => {
                   key={item.id}
                   type="button"
                   onClick={() => changeTab(item.id)}
+                  aria-label={item.id === 'gift-chat' && unreadChatCount > 0 ? `${item.label}, ${unreadChatCount} unread` : item.label}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -370,6 +599,7 @@ export const EventDashboardPage = () => {
                 >
                   <Icon size={17} />
                   <span>{item.label}</span>
+                  {item.id === 'gift-chat' && unreadChatCount > 0 && <span aria-label={`${unreadChatCount} unread messages`} style={{ marginLeft: 'auto', minWidth: 20, height: 20, padding: '0 6px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: 999, background: '#dc2626', color: '#fff', fontSize: 11, fontWeight: 800 }}>{unreadChatCount > 99 ? '99+' : unreadChatCount}</span>}
                 </button>
               );
             })}
@@ -378,6 +608,7 @@ export const EventDashboardPage = () => {
 
         {/* Main Dashboard Panel */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          {chatToast && activeTab !== 'gift-chat' && <div role="status" aria-live="polite" style={{ position: 'fixed', right: '1.25rem', bottom: '1.25rem', zIndex: 50, padding: '0.85rem 1rem', borderRadius: 12, background: 'var(--color-navy-900)', color: '#fff', boxShadow: 'var(--shadow-lg)' }}>You have a new anonymous chat message.</div>}
           {actionNotice && (
             <Card style={{ padding: '0.85rem 1.25rem', background: 'var(--color-ice-50)' }}>
               <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--color-navy-900)' }}>
@@ -389,6 +620,12 @@ export const EventDashboardPage = () => {
 
           {activeTab === 'overview' && (
             <>
+              <Card style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+                <div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)', marginBottom: '0.2rem' }}>Event Host</div>
+                  <HostIdentity displayName={event.hostDisplayName} />
+                </div>
+              </Card>
               <div className="sss-grid-4">
                 <Card style={{ padding: '1.25rem', textAlign: 'center' }}>
                   <Users size={22} style={{ color: 'var(--color-navy-800)', marginBottom: '0.4rem' }} />
@@ -401,7 +638,7 @@ export const EventDashboardPage = () => {
                 <Card style={{ padding: '1.25rem', textAlign: 'center' }}>
                   <Gift size={22} style={{ color: 'var(--color-royal-600)', marginBottom: '0.4rem' }} />
                   <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--color-navy-900)' }}>
-                    ₹{event.minBudget} – ₹{event.maxBudget}
+                    {event.currency || 'INR'} {event.minBudget} – {event.maxBudget}
                   </div>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>Gift Budget</div>
                 </Card>
@@ -428,19 +665,20 @@ export const EventDashboardPage = () => {
                   Quick Actions
                 </h2>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
-                  <Button variant="outline" onClick={() => changeTab('restrictions')}>
-                    <ShieldAlert size={16} />
-                    <span>Add Restrictions</span>
-                  </Button>
+                  {event.canManage && (
+                    <Button variant="outline" onClick={() => changeTab('restrictions')}>
+                      <ShieldAlert size={16} />
+                      <span>Manage Restrictions</span>
+                    </Button>
+                  )}
                   <Button
-                    variant="outline"
-                    disabled
-                    title="Matching has not been implemented."
+                    variant={event.hasAssignments ? 'primary' : 'outline'}
+                    onClick={() => changeTab('assignments')}
                   >
-                    <Loader2 size={16} />
-                    <span>Matching unavailable</span>
+                    {matchingGenerating ? <Loader2 size={16} /> : <Gift size={16} />}
+                    <span>{event.hasAssignments ? 'View Assignment Status' : event.canManage ? 'Generate Matching' : 'Assignments'}</span>
                   </Button>
-                  {event.canManage && event.status === 'open' && <Button variant="navy" onClick={() => void handleInvite()} disabled={inviteLoading}>
+                  {event.canManage && event.status === 'open' && !event.hasAssignments && <Button variant="navy" onClick={() => void handleInvite()} disabled={inviteLoading}>
                     <Send size={16} />
                     <span>{inviteLoading ? 'Preparing invite…' : 'Invite Colleagues'}</span>
                   </Button>}
@@ -456,17 +694,20 @@ export const EventDashboardPage = () => {
           {activeTab === 'participants' && (
             <Card>
               <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)', marginBottom: '0.35rem' }}>Participants</h2>
-              <p style={{ color: 'var(--color-ink-500)', marginBottom: '0.75rem' }}>{event.participantCount} participants</p>
+              <p style={{ color: 'var(--color-ink-500)', marginBottom: '0.75rem' }}>
+                {event.participantCount} participants{event.hasAssignments ? ' · Roster locked after matching' : ''}
+              </p>
+              {event.canManage && event.hasAssignments && !participants.some((participant) => participant.isHost) && <div role="note" style={{ padding: '0.8rem 1rem', marginBottom: '0.8rem', borderRadius: 10, background: 'var(--color-ice-50)' }}><HostIdentity displayName={event.hostDisplayName} /><p style={{ margin: '0.4rem 0 0', color: 'var(--color-ink-500)', fontSize: 'var(--text-sm)' }}>Not included in this active draw. The Host can be included through a confirmed replacement draw in Assignments.</p></div>}
               {participantsLoading ? <LoadingState label="Loading participants…" /> : participants.length === 0 ? <p style={{ color: 'var(--color-ink-500)' }}>No participants have joined yet.</p> : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
                   {participants.map((participant, index) => <div key={participant.userId ?? `${participant.displayName}-${index}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', padding: '0.75rem', borderBottom: '1px solid var(--border-subtle)' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                      <span>{participant.displayName || 'Event participant'}</span>
+                      {participant.isHost ? <HostIdentity displayName={participant.displayName} /> : <span>{participant.displayName || 'Event participant'}</span>}
                       {event.canManage && participant.joinedAt && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>Joined {new Date(participant.joinedAt).toLocaleDateString()}</span>}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
                       {event.canManage && <><Badge tone={participant.questionnaireStatus === 'SUBMITTED' ? 'active' : 'gold'}>{participant.questionnaireStatus === 'SUBMITTED' ? 'Questionnaire complete' : 'Questionnaire pending'}</Badge>
-                      {participant.userId && <Button type="button" variant="outline" size="sm" onClick={() => void handleRemoveParticipant(participant.userId ?? '')}>Remove</Button>}</>}
+                      {participant.userId && !event.hasAssignments && <Button type="button" variant="outline" size="sm" onClick={() => void handleRemoveParticipant(participant.userId ?? '')}>Remove</Button>}</>}
                     </div>
                   </div>)}
                 </div>
@@ -571,7 +812,7 @@ export const EventDashboardPage = () => {
                           </section>}
                           <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.65rem', fontSize: 'var(--text-sm)' }}>
                             <input type="checkbox" checked={answers.consentToShareGiftPreferences} onChange={(e) => setAnswers((current) => ({ ...current, consentToShareGiftPreferences: e.target.checked }))} />
-                            <span>Allow permitted gift preferences to be shared with your assigned Secret Santa if recipient sharing becomes available. Your answers stay private in the meantime.</span>
+                            <span>If you enable this, your assigned Secret Santa can view your gift preferences after matching. The Host and other participants cannot see your answers.</span>
                           </label>
                           {Object.keys(visibleLegacyQuestionnaireAnswers(answers.legacyAnswers)).length > 0 && <details className="sss-questionnaire-legacy"><summary>Earlier answers saved before this questionnaire update</summary><p>These answers are preserved. Update the new questions above; earlier text remains available here.</p><pre>{JSON.stringify(visibleLegacyQuestionnaireAnswers(answers.legacyAnswers), null, 2)}</pre></details>}
                           {answers.updatedAt && <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>Last saved {new Date(answers.updatedAt).toLocaleString()}</p>}
@@ -585,6 +826,12 @@ export const EventDashboardPage = () => {
                 </>
               )}
             </>
+          )}
+
+          {activeTab === 'friendship' && event && (
+            event.isParticipant
+              ? <FriendshipQuestionnairePage key={`${event.id}:${user?.userId ?? 'signed-out'}`} event={event} />
+              : <Card role="status"><h2>Join this event first</h2><p>Only joined participants can submit private friendship observations.</p></Card>
           )}
 
           {activeTab === 'settings' && event.canManage && editForm && (
@@ -601,18 +848,212 @@ export const EventDashboardPage = () => {
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
                   <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving…' : 'Save Settings'}</Button>
-                  {(event.status === 'draft' || event.status === 'cancelled') && <Button type="button" variant="outline" onClick={() => void handleDelete()} disabled={saving}>Delete Event</Button>}
-                  {event.status === 'open' && <Button type="button" variant="navy" onClick={() => void handleInvite()} disabled={inviteLoading}>{inviteLoading ? 'Preparing…' : 'Create Invitation'}</Button>}
+                  {(event.status === 'draft' || event.status === 'cancelled') && !event.hasAssignments && <Button type="button" variant="outline" onClick={() => void handleDelete()} disabled={saving}>Delete Event</Button>}
+                  {event.status === 'open' && !event.hasAssignments && <Button type="button" variant="navy" onClick={() => void handleInvite()} disabled={inviteLoading}>{inviteLoading ? 'Preparing…' : 'Create Invitation'}</Button>}
                 </div>
               </form>
             </Card>
           )}
 
-          {(activeTab === 'settings' || activeTab === 'participants') && !event.canManage && (
-            <ErrorState message="Only the event Host or a Group Admin can manage these event details." />
+          {activeTab === 'restrictions' && (
+            !event.canManage ? (
+              <Card>
+                <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)', marginBottom: '0.5rem' }}>Restrictions</h2>
+                <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-700)' }}>
+                  Exclusion restrictions are managed privately by the event Host.
+                </p>
+              </Card>
+            ) : restrictionsLoading ? (
+              <LoadingState label="Loading restrictions…" />
+            ) : (
+              <Card>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                  <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)' }}>Exclusion Restrictions</h2>
+                  {(matchingStatus?.generated || event.hasAssignments) && <Badge tone="gold">Locked after matching</Badge>}
+                </div>
+                <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-500)', marginBottom: '1rem' }}>
+                  Prevent specific joined participants from being matched with each other. Self-matches are always blocked.
+                </p>
+                {!(matchingStatus?.generated || event.hasAssignments) && (
+                  participants.filter((item) => item.userId).length < 2 ? (
+                    <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-700)', marginBottom: '1rem' }}>
+                      At least 2 joined participants are required before adding exclusion restrictions.
+                    </p>
+                  ) : (
+                    <form onSubmit={handleAddRestriction} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginBottom: '1.25rem', padding: '1rem', borderRadius: '12px', background: 'var(--color-ice-50)' }}>
+                      <div className="sss-grid-2" style={{ gap: '0.85rem' }}>
+                        <div className="sss-field">
+                          <label className="sss-label" htmlFor="restriction-giver">Participant</label>
+                          <select id="restriction-giver" className="sss-select" value={restrictionGiverId} onChange={(e) => setRestrictionGiverId(e.target.value)} disabled={restrictionsSaving}>
+                            {participants.filter((item): item is EventParticipant & { userId: string } => Boolean(item.userId)).map((participant) => (
+                              <option key={participant.userId} value={participant.userId}>{participant.displayName || 'Event participant'}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="sss-field">
+                          <label className="sss-label" htmlFor="restriction-excluded">Cannot be matched with</label>
+                          <select id="restriction-excluded" className="sss-select" value={restrictionExcludedId} onChange={(e) => setRestrictionExcludedId(e.target.value)} disabled={restrictionsSaving}>
+                            {participants.filter((item): item is EventParticipant & { userId: string } => Boolean(item.userId)).map((participant) => (
+                              <option key={participant.userId} value={participant.userId}>{participant.displayName || 'Event participant'}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: 'var(--text-sm)' }}>
+                        <input type="checkbox" checked={restrictionMutual} onChange={(e) => setRestrictionMutual(e.target.checked)} disabled={restrictionsSaving} />
+                        <span>Mutual restriction (block both directions)</span>
+                      </label>
+                      <div>
+                        <Button type="submit" variant="navy" disabled={restrictionsSaving || restrictionGiverId === restrictionExcludedId}>
+                          {restrictionsSaving ? 'Saving…' : 'Add Restriction'}
+                        </Button>
+                      </div>
+                    </form>
+                  )
+                )}
+                {restrictions.length === 0 ? (
+                  <p style={{ color: 'var(--color-ink-500)', fontSize: 'var(--text-sm)' }}>No exclusion restrictions configured yet.</p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    {restrictions.map((item) => (
+                      <div key={`${item.giverUserId}#${item.excludedUserId}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', padding: '0.7rem 0.9rem', borderRadius: '10px', border: '1px solid var(--border-subtle)' }}>
+                        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-navy-900)' }}>
+                          <strong>{item.giverDisplayName}</strong> cannot give to <strong>{item.excludedDisplayName}</strong>
+                        </span>
+                        {!(matchingStatus?.generated || event.hasAssignments) && (
+                          <Button type="button" variant="outline" size="sm" disabled={restrictionsSaving} onClick={() => void handleRemoveRestriction(item.giverUserId, item.excludedUserId)}>
+                            Remove
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            )
           )}
 
-          {activeTab !== 'overview' && activeTab !== 'settings' && activeTab !== 'participants' && activeTab !== 'questionnaire' && (
+          {activeTab === 'assignments' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+              {event.canManage && (
+                matchingLoading ? (
+                  <LoadingState label="Loading matching status…" />
+                ) : (
+                  <Card>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.6rem' }}>
+                      <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)' }}>Secret Santa Matching</h2>
+                      <Badge tone={matchingStatus?.generated || event.hasAssignments ? 'active' : matchingStatus?.drawInProgress ? 'gold' : 'navy'}>
+                        {matchingStatus?.generated || event.hasAssignments ? 'Generated' : matchingStatus?.drawInProgress ? 'In progress' : 'Not generated'}
+                      </Badge>
+                    </div>
+                    <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-500)', marginBottom: '1rem' }}>
+                      The Host is included automatically. Other participants join explicitly. Assignments are private; the Host can view only their own.
+                    </p>
+                    <div className="sss-grid-3" style={{ gap: '0.85rem', marginBottom: '1.25rem' }}>
+                      <div style={{ padding: '0.9rem', borderRadius: '12px', background: 'var(--color-ice-50)', textAlign: 'center' }}>
+                        <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--color-navy-900)' }}>{matchingStatus?.participantCount ?? event.participantCount}</div>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>Joined Participants (max {matchingStatus?.maxParticipants ?? 200})</div>
+                      </div>
+                      <div style={{ padding: '0.9rem', borderRadius: '12px', background: 'var(--color-ice-50)', textAlign: 'center' }}>
+                        <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--color-navy-900)' }}>{matchingStatus?.exclusionCount ?? 0}</div>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>Restrictions</div>
+                      </div>
+                      <div style={{ padding: '0.9rem', borderRadius: '12px', background: 'var(--color-ice-50)', textAlign: 'center' }}>
+                        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--color-navy-900)' }}>
+                          {matchingStatus?.generatedAt ? new Date(matchingStatus.generatedAt).toLocaleString() : '—'}
+                        </div>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>Generated At</div>
+                      </div>
+                    </div>
+                    {!(matchingStatus?.generated || event.hasAssignments) && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          disabled={matchingGenerating || !(matchingStatus?.canGenerate)}
+                          onClick={() => void handleGenerateMatching()}
+                        >
+                          {matchingGenerating ? <Loader2 size={16} /> : <Gift size={16} />}
+                          <span>{matchingGenerating ? 'Generating…' : 'Generate Secret Santa Matches'}</span>
+                        </Button>
+                        {!matchingStatus?.canGenerate && !matchingStatus?.drawInProgress && (
+                          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)' }}>
+                            {(matchingStatus?.participantCount ?? 0) < 2
+                              ? 'At least 2 joined participants are required.'
+                              : `Matching supports up to ${matchingStatus?.maxParticipants ?? 200} participants.`}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {(matchingStatus?.generated || event.hasAssignments) && (
+                      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-pine-600)', fontWeight: 600 }}>
+                        Matching is complete. Roster and restriction changes are now locked.
+                      </p>
+                    )}
+                    {matchingStatus?.hostRematchRequired && <div style={{ marginTop: '1rem', padding: '1rem', borderRadius: 12, background: 'var(--color-ice-50)' }}>
+                      <p style={{ margin: '0 0 0.75rem', fontSize: 'var(--text-sm)', color: 'var(--color-ink-700)' }}>The Host is not part of the active draw. Including the Host replaces every assignment only after a complete valid replacement draw succeeds. The current draw stays active if matching fails.</p>
+                      <Button type="button" variant="primary" disabled={matchingGenerating} onClick={() => void handleHostInclusionRematch()}>
+                        {matchingGenerating ? <Loader2 size={16} /> : <Gift size={16} />}
+                        <span>{matchingGenerating ? 'Preparing replacement…' : 'Include Host and Replace Draw'}</span>
+                      </Button>
+                    </div>}
+                  </Card>
+                )
+              )}
+
+              {event.isParticipant ? (
+                <Card>
+                  <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)', marginBottom: '0.5rem' }}>Your Private Assignment</h2>
+                  {(event.hasAssignments || matchingStatus?.generated) && (event.revealState === 'revealed' || event.revealState === 'completed') ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.85rem' }}>
+                      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-700)' }}>
+                        Your private assignment is ready.
+                      </p>
+                      <LinkButton
+                        to={eventRevealUrl(event, organizationName)}
+                        variant="primary"
+                      >
+                        <Eye size={16} />
+                        <span>View My Assignment Again</span>
+                      </LinkButton>
+                    </div>
+                  ) : event.hasAssignments || matchingStatus?.generated ? (
+                    <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-500)' }}>
+                      {event.revealState === 'not_started' ? 'Your assignment stays private until the Host starts Reveal Party.' : 'Reveal status is unavailable. Refresh the event before opening your assignment.'}
+                    </p>
+                  ) : (
+                    <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-500)' }}>
+                      No assignment yet. Once the Host generates matching, your assigned recipient will appear here.
+                    </p>
+                  )}
+                </Card>
+              ) : !event.canManage ? (
+                <EmptyState title="Join this event first" description="Only explicitly joined participants receive a Secret Santa assignment." />
+              ) : null}
+            </div>
+          )}
+
+          {activeTab === 'gift-chat' && event && (
+            <AnonymousChatPage eventId={event.id} orgId={event.orgId} embedded />
+          )}
+
+          {activeTab === 'reveal-party' && event && (
+            event.isParticipant
+              ? <RevealPartyRoom
+                  key={`${event.id}:${user?.userId ?? 'signed-out'}`}
+                  event={event}
+                  userId={user?.userId}
+                  onRevealStarted={() => updateRevealState('revealed')}
+                  onPartyCompleted={() => setEvent((current) => current ? { ...current, revealState: 'completed', status: 'completed' } : current)}
+                />
+              : <Card role="status"><h2>Join this event first</h2><p>Only event participants can enter the shared Reveal Party room.</p></Card>
+          )}
+
+          {activeTab === 'settings' && !event.canManage && (
+            <ErrorState message="You do not have permission to manage these event details." />
+          )}
+
+          {activeTab !== 'overview' && activeTab !== 'settings' && activeTab !== 'participants' && activeTab !== 'questionnaire' && activeTab !== 'friendship' && activeTab !== 'restrictions' && activeTab !== 'assignments' && activeTab !== 'gift-chat' && activeTab !== 'reveal-party' && (
             <Card>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
                 <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)', textTransform: 'capitalize' }}>

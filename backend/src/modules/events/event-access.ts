@@ -26,9 +26,18 @@ export const getEventRecord = async (eventId: string) => {
   return result.Item;
 };
 
-export const canManageEvent = async (orgId: string, record: Record<string, unknown>, principal: Principal): Promise<boolean> => {
-  if (record.orgId !== orgId) throw new AppError(404, 'NOT_FOUND', 'Event not found.');
+export const assertEventScope = (orgId: string | undefined, record: Record<string, unknown>): void => {
+  if (typeof record.orgId === 'string') {
+    if (!orgId || record.orgId !== orgId) throw new AppError(404, 'NOT_FOUND', 'Event not found.');
+  } else if (orgId) {
+    throw new AppError(404, 'NOT_FOUND', 'Event not found.');
+  }
+};
+
+export const canManageEvent = async (orgId: string | undefined, record: Record<string, unknown>, principal: Principal): Promise<boolean> => {
+  assertEventScope(orgId, record);
   if (isPlatformAdministrator(principal)) return true;
+  if (!orgId) return record.ownerUserId === principal.userId;
   const member = await dynamo.send(new GetCommand({
     TableName: mainTable(),
     Key: { PK: `ORG#${orgId}`, SK: `MEMBER#${principal.userId}` },
@@ -38,7 +47,7 @@ export const canManageEvent = async (orgId: string, record: Record<string, unkno
   return role === 'organisation-administrator' || (role === 'event-organizer' && record.ownerUserId === principal.userId);
 };
 
-export const requireEventManager = async (orgId: string, record: Record<string, unknown>, principal: Principal): Promise<void> => {
+export const requireEventManager = async (orgId: string | undefined, record: Record<string, unknown>, principal: Principal): Promise<void> => {
   if (!(await canManageEvent(orgId, record, principal))) throw new AppError(403, 'FORBIDDEN', 'Only the event organizer or organisation administrator can manage this event.');
 };
 

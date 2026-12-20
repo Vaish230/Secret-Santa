@@ -34,4 +34,5 @@ new ApiStack(app, `sss-${stage}-api`, {
   ...(cognitoUserPoolId && cognitoClientId ? { cognitoUserPoolId, cognitoClientId } : {}),
   mainTable: data.mainTable,
   vaultTable: data.vaultTable,
+  chatTable: data.chatTable,
 });

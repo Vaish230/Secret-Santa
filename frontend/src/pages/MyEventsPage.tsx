@@ -6,9 +6,10 @@ import { Badge, Card } from '../components/ui/Card';
 import { PineTreeAccent } from '../components/ui/FestiveIllustrations';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/StateDisplay';
 import { apiGet, apiPost } from '../api/client';
+import { eventApiPath, eventDashboardUrl } from './event-route';
 
 interface EventListItem extends EventSummary {
-  organizationName: string;
+  organizationName?: string;
 }
 
 export const MyEventsPage = () => {
@@ -22,13 +23,17 @@ export const MyEventsPage = () => {
     setLoading(true);
     setError(null);
     try {
-      const organizations = await apiGet<OrganizationSummary[]>('/orgs');
+      const [organizations, standaloneEvents] = await Promise.all([
+        apiGet<OrganizationSummary[]>('/orgs'),
+        apiGet<EventSummary[]>('/events'),
+      ]);
       const grouped = await Promise.all(organizations.map(async (organization) => ({
         organizationName: organization.name,
         events: await apiGet<EventSummary[]>(`/orgs/${encodeURIComponent(organization.id)}/events`),
       })));
-      setEvents(grouped.flatMap(({ organizationName, events: organizationEvents }) =>
-        organizationEvents.map((event) => ({ ...event, organizationName }))));
+      const groupEvents = grouped.flatMap(({ organizationName, events: organizationEvents }) =>
+        organizationEvents.map((event) => ({ ...event, organizationName })));
+      setEvents([...standaloneEvents.map((event) => ({ ...event })), ...groupEvents]);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Unable to load events.');
     } finally {
@@ -43,7 +48,7 @@ export const MyEventsPage = () => {
     setSharingId(event.id);
     try {
       const invitation = await apiPost<EventInvitation>(
-        `/orgs/${encodeURIComponent(event.orgId)}/events/${encodeURIComponent(event.id)}/invite`,
+        eventApiPath(event, '/invite'),
         {},
       );
       const link = `${window.location.origin}/events/new?invite=${encodeURIComponent(invitation.inviteCode)}`;
@@ -79,13 +84,13 @@ export const MyEventsPage = () => {
       {error ? <ErrorState message={error} /> : loading ? <LoadingState label="Loading your events…" /> : events.length === 0 ? (
         <EmptyState
           title="No events yet"
-          description="Create an exchange for one of your groups or join an event with an invitation code."
+          description="Create an exchange directly or join one with an invitation code."
           action={<LinkButton to="/events/new" variant="primary"><Plus size={16} />Create Event</LinkButton>}
         />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           {events.map((event) => (
-            <Card key={`${event.orgId}:${event.id}`} interactive>
+            <Card key={event.id} interactive>
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '1.25rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', minWidth: 260, flex: 1 }}>
                   <div style={{ width: 72, height: 72, borderRadius: '16px', background: 'var(--bg-hero-gradient)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
@@ -96,17 +101,17 @@ export const MyEventsPage = () => {
                       <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)' }}>{event.name}</h2>
                       <Badge tone={event.status === 'open' ? 'active' : 'navy'}>{event.status}</Badge>
                     </div>
-                    <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)', fontWeight: 500 }}>{event.organizationName}</p>
+                    {event.organizationName && <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-500)', fontWeight: 500 }}>{event.organizationName}</p>}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.1rem', marginTop: '0.2rem', fontSize: 'var(--text-sm)', color: 'var(--color-ink-700)' }}>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><Calendar size={15} />{event.eventDate}</span>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><Users size={15} />{event.participantCount} Participants</span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><Wallet size={15} />₹{event.minBudget} – ₹{event.maxBudget}</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><Wallet size={15} />{event.currency || 'INR'} {event.minBudget} – {event.maxBudget}</span>
                     </div>
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem' }}>
-                  <LinkButton to={`/events/${encodeURIComponent(event.id)}?orgId=${encodeURIComponent(event.orgId)}&orgName=${encodeURIComponent(event.organizationName)}`} variant="primary" size="sm">View Dashboard</LinkButton>
+                  <LinkButton to={eventDashboardUrl(event, { orgName: event.organizationName })} variant="primary" size="sm">View Dashboard</LinkButton>
                   {event.canManage && event.status === 'open' && (
                     <button type="button" className="sss-btn sss-btn-outline sss-btn-sm" onClick={() => void handleShare(event)} disabled={sharingId === event.id}>
                       {copiedId === event.id ? <Check size={14} /> : <Share2 size={14} />}
@@ -114,7 +119,7 @@ export const MyEventsPage = () => {
                     </button>
                   )}
                   {event.canManage && (
-                    <LinkButton to={`/events/${encodeURIComponent(event.id)}?orgId=${encodeURIComponent(event.orgId)}&orgName=${encodeURIComponent(event.organizationName)}&tab=settings`} variant="outline" size="sm">
+                    <LinkButton to={eventDashboardUrl(event, { orgName: event.organizationName, tab: 'settings' })} variant="outline" size="sm">
                       <Settings size={14} />
                       <span>Settings</span>
                     </LinkButton>

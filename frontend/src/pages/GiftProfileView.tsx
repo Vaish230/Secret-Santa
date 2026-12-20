@@ -13,10 +13,12 @@ export const GiftProfileView = ({
   answers,
   questions,
   onEdit,
+  viewAsRecipient = false,
 }: {
   answers: EventQuestionnaireAnswers;
   questions: QuestionnaireCustomQuestion[];
-  onEdit: () => void;
+  onEdit?: () => void;
+  viewAsRecipient?: boolean;
 }) => {
   const sections = giftProfileSections(answers);
   const questionById = new Map(questions.map((question) => [question.id, question]));
@@ -35,10 +37,10 @@ export const GiftProfileView = ({
     <Card className="sss-gift-profile">
       <header className="sss-gift-profile-header">
         <div>
-          <div className="sss-gift-profile-title"><h2>Your Gift Profile</h2><Badge tone="active">Saved</Badge></div>
-          <p>Your preferences are private to you. The Host can see completion status only.</p>
+          <div className="sss-gift-profile-title"><h2>{viewAsRecipient ? 'Recipient Gift Preferences' : 'Your Gift Profile'}</h2><Badge tone="active">{viewAsRecipient ? 'Shared' : 'Saved'}</Badge></div>
+          <p>{viewAsRecipient ? 'These gift preferences were shared by your recipient.' : 'Your preferences are private to you. The Host can see completion status only.'}</p>
         </div>
-        <Button type="button" variant="outline" onClick={onEdit}><Pencil size={16} /> Edit My Preferences</Button>
+        {!viewAsRecipient && onEdit && <Button type="button" variant="outline" onClick={onEdit}><Pencil size={16} /> Edit My Preferences</Button>}
       </header>
 
       <div className="sss-gift-profile-grid">
@@ -61,7 +63,7 @@ export const GiftProfileView = ({
         <summary>Earlier answers kept from the previous questionnaire</summary>
         <dl>{legacyEntries.map((entry, index) => <div key={`${entry.label}-${index}`}><dt>{entry.label}</dt><dd>{entry.value}</dd></div>)}</dl>
       </details>}
-      {answers.consentToShareGiftPreferences && <p className="sss-gift-profile-consent">You opted in to sharing permitted gift preferences if that feature becomes available.</p>}
+      {!viewAsRecipient && answers.consentToShareGiftPreferences && <p className="sss-gift-profile-consent">You opted in to sharing permitted gift preferences if that feature becomes available.</p>}
     </Card>
   );
 };

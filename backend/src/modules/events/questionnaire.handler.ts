@@ -3,7 +3,7 @@ import type { QuestionnaireCustomQuestion, QuestionnaireCustomQuestionType } fro
 import { z } from 'zod';
 import { AppError, handle, parseJsonBody } from '../../shared/http';
 import { principalFromEvent } from '../auth/identity';
-import { canManageEvent, getEventRecord, mainTable, requireEventManager, requireEventParticipant, vaultTable } from './event-access';
+import { assertEventScope, canManageEvent, getEventRecord, mainTable, requireEventManager, requireEventParticipant, vaultTable } from './event-access';
 import { DynamoQuestionnaireRepository } from './questionnaire.repository';
 import { QuestionnaireService } from './questionnaire.service';
 
@@ -65,9 +65,9 @@ const asQuestions = (value: unknown): QuestionnaireCustomQuestion[] => {
 export const handleQuestionnaire = async (event: APIGatewayProxyEventV2): Promise<unknown> => {
   const principal = principalFromEvent(event);
   const { orgId, eventId, scope } = event.pathParameters ?? {};
-  if (!orgId || !eventId) throw new AppError(400, 'INVALID_REQUEST', 'Organisation and event ids are required.');
+  if (!eventId) throw new AppError(400, 'INVALID_REQUEST', 'Event id is required.');
   const record = await getEventRecord(eventId);
-  if (record.orgId !== orgId) throw new AppError(404, 'NOT_FOUND', 'Event not found.');
+  assertEventScope(orgId, record);
   const method = event.requestContext.http.method;
   const service = new QuestionnaireService(new DynamoQuestionnaireRepository(mainTable(), vaultTable()));
 

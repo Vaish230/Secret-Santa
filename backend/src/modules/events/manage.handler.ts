@@ -6,6 +6,7 @@ import { loadEnv } from '../../config/env';
 import { dynamo } from '../../shared/dynamo';
 import { AppError, handle } from '../../shared/http';
 import { isPlatformAdministrator, parseOrganizationRole, principalFromEvent } from '../auth/identity';
+import { DynamoParticipantRepository } from './participant.repository';
 
 type EventStatus = SharedEventStatus;
 const readBody = (event: APIGatewayProxyEventV2) => {
@@ -36,8 +37,12 @@ const eventRecord = async (eventId: string) => {
   if (!result.Item) throw new AppError(404, 'NOT_FOUND', 'Event not found.');
   return result.Item;
 };
-const assertManage = async (orgId: string, owner: string, userId: string, groups: string[]) => {
+const assertManage = async (orgId: string | undefined, owner: string, userId: string, groups: string[]) => {
   if (groups.includes('PlatformAdministrator')) return;
+  if (!orgId) {
+    if (owner !== userId) throw new AppError(403, 'FORBIDDEN', 'Only the event Host can manage this event.');
+    return;
+  }
   const role = await orgRole(orgId, userId);
   if (role !== 'organisation-administrator' && !(role === 'event-organizer' && owner === userId)) throw new AppError(403, 'FORBIDDEN', 'Only the event organizer or organisation administrator can manage this event.');
 };
@@ -89,6 +94,9 @@ const listOrganizationEvents = async (orgId: string, principal: ReturnType<typeo
   });
 
   const summaries = await Promise.all(visible.map(async (record) => {
+    if (record.ownerUserId === principal.userId && !record.activeDrawId) {
+      await new DynamoParticipantRepository(table()).ensureHostParticipant(String(record.id), principal.userId);
+    }
     const participant = await dynamo.send(new GetCommand({
         TableName: table(),
         Key: { PK: `EVENT#${String(record.id)}`, SK: `PARTICIPANT#${principal.userId}` },
@@ -105,10 +113,17 @@ const listOrganizationEvents = async (orgId: string, principal: ReturnType<typeo
     ) return undefined;
     const canManage = platformAdmin || role === 'organisation-administrator' ||
       (role === 'event-organizer' && record.ownerUserId === principal.userId);
+    const hostProfile = await dynamo.send(new GetCommand({ TableName: table(), Key: { PK: `USER#${String(record.ownerUserId)}`, SK: 'PROFILE' }, ConsistentRead: true }));
+    const hostParticipant = await new DynamoParticipantRepository(table()).get(String(record.id), String(record.ownerUserId));
+    const hostDisplayName = typeof hostParticipant?.displayName === 'string' && hostParticipant.displayName.trim()
+      ? hostParticipant.displayName.trim()
+      : typeof hostProfile.Item?.name === 'string' && hostProfile.Item.name.trim() ? hostProfile.Item.name.trim() : 'Event Host';
     return {
       id: record.id,
       orgId,
       name: record.name,
+      currency: typeof record.currency === 'string' ? record.currency : 'INR',
+      hostDisplayName,
       ...(typeof record.description === 'string' && record.description ? { description: record.description } : {}),
       eventDate: record.eventDate,
       participationDeadline: record.participationDeadline,
@@ -118,17 +133,112 @@ const listOrganizationEvents = async (orgId: string, principal: ReturnType<typeo
       participantCount,
       createdAt: record.createdAt,
       canManage,
+      isEventHost: record.ownerUserId === principal.userId,
       isParticipant: Boolean(participant.Item),
+      hasAssignments: typeof record.activeDrawId === 'string' && record.activeDrawId.length > 0,
+      revealState: resolveRevealState(record),
     } satisfies EventSummary;
   }));
-  return summaries.filter((summary): summary is EventSummary => Boolean(summary));
+  return summaries.filter((summary): summary is NonNullable<typeof summary> => Boolean(summary));
+};
+
+const listPersonalEvents = async (principal: ReturnType<typeof principalFromEvent>): Promise<EventSummary[]> => {
+  const participantRows: Array<Record<string, unknown>> = [];
+  let exclusiveStartKey: Record<string, unknown> | undefined;
+  do {
+    const result = await dynamo.send(new QueryCommand({
+      TableName: table(), IndexName: 'GSI2',
+      KeyConditionExpression: 'GSI2PK = :pk AND begins_with(GSI2SK, :prefix)',
+      ExpressionAttributeValues: { ':pk': `USER#${principal.userId}`, ':prefix': 'EVENT#' },
+      ConsistentRead: false,
+      ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {}),
+    }));
+    participantRows.push(...(result.Items ?? []));
+    exclusiveStartKey = result.LastEvaluatedKey as Record<string, unknown> | undefined;
+  } while (exclusiveStartKey);
+
+  const eventIds = [...new Set(participantRows.flatMap((item) => typeof item.eventId === 'string' ? [item.eventId] : []))];
+  const summaries = await Promise.all(eventIds.map(async (id) => {
+    const event = await dynamo.send(new GetCommand({ TableName: table(), Key: { PK: `EVENT#${id}`, SK: 'META' }, ConsistentRead: true }));
+    const record = event.Item;
+    if (!record || typeof record.orgId === 'string' || typeof record.ownerUserId !== 'string' || typeof record.name !== 'string' ||
+      typeof record.eventDate !== 'string' || typeof record.participationDeadline !== 'string' || typeof record.createdAt !== 'string' ||
+      typeof record.minBudget !== 'number' || typeof record.maxBudget !== 'number' ||
+      !['draft', 'open', 'locked', 'completed', 'cancelled'].includes(String(record.status))) return undefined;
+    const [participantCount, hostProfile, hostParticipant] = await Promise.all([
+      countParticipants(id),
+      dynamo.send(new GetCommand({ TableName: table(), Key: { PK: `USER#${String(record.ownerUserId)}`, SK: 'PROFILE' }, ConsistentRead: true })),
+      new DynamoParticipantRepository(table()).get(id, String(record.ownerUserId)),
+    ]);
+    const hostDisplayName = typeof hostParticipant?.displayName === 'string' && hostParticipant.displayName.trim()
+      ? hostParticipant.displayName.trim()
+      : typeof hostProfile.Item?.name === 'string' && hostProfile.Item.name.trim() ? hostProfile.Item.name.trim() : 'Event Host';
+    return {
+      id, name: record.name, hostDisplayName,
+      ...(typeof record.description === 'string' && record.description ? { description: record.description } : {}),
+      eventDate: record.eventDate, participationDeadline: record.participationDeadline,
+      minBudget: record.minBudget, maxBudget: record.maxBudget,
+      currency: typeof record.currency === 'string' ? record.currency : 'INR',
+      status: record.status as EventStatus, participantCount, createdAt: record.createdAt,
+      canManage: record.ownerUserId === principal.userId,
+      isEventHost: record.ownerUserId === principal.userId,
+      isParticipant: participantRows.some((item) => item.eventId === id && item.userId === principal.userId),
+      hasAssignments: typeof record.activeDrawId === 'string' && record.activeDrawId.length > 0,
+      revealState: resolveRevealState(record),
+    } satisfies EventSummary;
+  }));
+  return summaries.filter((summary): summary is NonNullable<typeof summary> => Boolean(summary));
+};
+
+const resolveRevealState = (record: Record<string, unknown>): 'not_started' | 'revealed' | 'completed' => {
+  if (record.revealState === 'revealed' || record.revealState === 'completed') return record.revealState;
+  if (record.revealState === undefined && typeof record.activeDrawId === 'string' && record.activeDrawId.length > 0) return 'revealed';
+  return 'not_started';
+};
+
+const manageReveal = async (eventId: string, action: 'start' | 'complete', principal: ReturnType<typeof principalFromEvent>) => {
+  const record = await eventRecord(eventId);
+  if (principal.userId !== record.ownerUserId) throw new AppError(403, 'FORBIDDEN', 'Only the event Host can manage Reveal Party.');
+  const activeDrawId = typeof record.activeDrawId === 'string' && record.activeDrawId.length > 0 ? record.activeDrawId : undefined;
+  if (!activeDrawId) throw new AppError(409, 'REVEAL_REQUIRES_DRAW', 'Generate Secret Santa matches before starting Reveal Party.');
+  const currentState = resolveRevealState(record);
+  const nextState = action === 'start' ? 'revealed' : 'completed';
+  if (action === 'start' && currentState !== 'not_started') throw new AppError(409, 'INVALID_REVEAL_TRANSITION', 'Reveal Party can only be started once before it has been revealed.');
+  if (action === 'complete' && currentState !== 'revealed') throw new AppError(409, 'INVALID_REVEAL_TRANSITION', 'Reveal Party must be started before the event can be completed.');
+  const condition = action === 'start'
+    ? 'activeDrawId = :draw AND revealState = :expected'
+    : 'activeDrawId = :draw AND (revealState = :expected OR attribute_not_exists(revealState))';
+  try {
+    await dynamo.send(new UpdateCommand({
+      TableName: table(), Key: { PK: `EVENT#${eventId}`, SK: 'META' },
+      UpdateExpression: action === 'complete'
+        ? 'SET revealState = :next, #status = :completed, updatedAt = :updated, #revision = if_not_exists(#revision, :zero) + :one'
+        : 'SET revealState = :next, updatedAt = :updated, #revision = if_not_exists(#revision, :zero) + :one',
+      ConditionExpression: condition,
+      ExpressionAttributeNames: action === 'complete' ? { '#revision': 'revision', '#status': 'status' } : { '#revision': 'revision' },
+      ExpressionAttributeValues: {
+        ':draw': activeDrawId, ':expected': action === 'start' ? 'not_started' : 'revealed',
+        ':next': nextState, ':updated': new Date().toISOString(), ':zero': 0, ':one': 1,
+        ...(action === 'complete' ? { ':completed': 'completed' } : {}),
+      },
+    }));
+  } catch (error) {
+    if (error instanceof Error && error.name === 'ConditionalCheckFailedException') {
+      throw new AppError(409, 'INVALID_REVEAL_TRANSITION', 'Reveal Party state changed. Refresh the event and try again.');
+    }
+    throw error;
+  }
+  return { eventId, revealState: nextState, ...(action === 'complete' ? { status: 'completed' } : {}) };
 };
 
 export const manageEvents = async (event: APIGatewayProxyEventV2) => {
   const principal = principalFromEvent(event); const method = event.requestContext.http.method; const { orgId, eventId } = event.pathParameters ?? {};
   if (method === 'GET' && !eventId) {
-    if (!orgId) throw new AppError(400, 'INVALID_REQUEST', 'Organisation id is required.');
-    return listOrganizationEvents(orgId, principal);
+    return orgId ? listOrganizationEvents(orgId, principal) : listPersonalEvents(principal);
+  }
+  const revealAction = event.pathParameters?.action;
+  if (method === 'POST' && eventId && (revealAction === 'start' || revealAction === 'complete')) {
+    return manageReveal(eventId, revealAction, principal);
   }
   if (method === 'POST' && event.rawPath?.endsWith('/join')) {
     const body = readBody(event); const invite = requiredText(body, 'inviteCode', 80);
@@ -139,61 +249,94 @@ export const manageEvents = async (event: APIGatewayProxyEventV2) => {
     const joinedEventId = String(inviteRecord.eventId); const joinedRecord = await eventRecord(joinedEventId);
     if (inviteRecord.orgId !== joinedRecord.orgId) throw new AppError(404, 'INVALID_INVITE', 'Invitation is invalid or expired.');
     if (joinedRecord.status !== 'open' || String(joinedRecord.participationDeadline) < new Date().toISOString().slice(0, 10)) throw new AppError(409, 'EVENT_CLOSED', 'This event is no longer accepting participants.');
+    if (typeof joinedRecord.activeDrawId === 'string' && joinedRecord.activeDrawId.length > 0) throw new AppError(409, 'EVENT_MATCHED', 'Participants cannot join after Secret Santa matching has been generated.');
+    if (await new DynamoParticipantRepository(table()).get(joinedEventId, principal.userId)) {
+      return { eventId: joinedEventId, orgId: joinedRecord.orgId, name: joinedRecord.name, joined: true };
+    }
     const joinedAt = new Date().toISOString();
-    const existingMembership = await dynamo.send(new GetCommand({ TableName: table(), Key: { PK: `ORG#${String(joinedRecord.orgId)}`, SK: `MEMBER#${principal.userId}` }, ConsistentRead: true }));
+    const existingMembership = typeof joinedRecord.orgId === 'string'
+      ? await dynamo.send(new GetCommand({ TableName: table(), Key: { PK: `ORG#${joinedRecord.orgId}`, SK: `MEMBER#${principal.userId}` }, ConsistentRead: true }))
+      : { Item: undefined };
     const profile = await dynamo.send(new GetCommand({ TableName: table(), Key: { PK: `USER#${principal.userId}`, SK: 'PROFILE' }, ConsistentRead: true }));
     const profileName = typeof profile.Item?.name === 'string' && profile.Item.name.trim()
       ? profile.Item.name.trim()
       : typeof principal.name === 'string' && principal.name.trim() ? principal.name.trim() : undefined;
-    const membershipPut = existingMembership.Item ? [] : [{ Put: {
+    const membershipPut = typeof joinedRecord.orgId !== 'string' || existingMembership.Item ? [] : [{ Put: {
       TableName: table(),
       Item: { PK: `ORG#${String(joinedRecord.orgId)}`, SK: `MEMBER#${principal.userId}`, GSI1PK: `USER#${principal.userId}`, GSI1SK: `ORG#${String(joinedRecord.orgId)}`, entityType: 'ORG_MEMBER', orgId: String(joinedRecord.orgId), userId: principal.userId, ...(principal.email ? { email: principal.email } : {}), ...(profileName ? { name: profileName } : {}), role: 'participant', joinedAt },
       ConditionExpression: 'attribute_not_exists(PK)',
     } }];
     try {
       await dynamo.send(new TransactWriteCommand({ TransactItems: [
-        { Update: { TableName: table(), Key: { PK: `EVENT#${joinedEventId}`, SK: 'META' }, UpdateExpression: 'SET #participantVersion = if_not_exists(#participantVersion, :zero) + :one', ConditionExpression: '#status = :open', ExpressionAttributeNames: { '#participantVersion': 'participantVersion', '#status': 'status' }, ExpressionAttributeValues: { ':zero': 0, ':one': 1, ':open': 'open' } } },
-        { Put: { TableName: table(), Item: { PK: `EVENT#${joinedEventId}`, SK: `PARTICIPANT#${principal.userId}`, userId: principal.userId, ...(profileName ? { displayName: profileName } : {}), joinedAt, questionnaireStatus: 'NOT_STARTED' }, ConditionExpression: 'attribute_not_exists(PK)' } },
+        { Update: { TableName: table(), Key: { PK: `EVENT#${joinedEventId}`, SK: 'META' }, UpdateExpression: 'SET #participantVersion = if_not_exists(#participantVersion, :zero) + :one', ConditionExpression: '#status = :open AND attribute_not_exists(activeDrawId)', ExpressionAttributeNames: { '#participantVersion': 'participantVersion', '#status': 'status' }, ExpressionAttributeValues: { ':zero': 0, ':one': 1, ':open': 'open' } } },
+        { Put: { TableName: table(), Item: { PK: `EVENT#${joinedEventId}`, SK: `PARTICIPANT#${principal.userId}`, GSI2PK: `USER#${principal.userId}`, GSI2SK: `EVENT#${joinedAt}#${joinedEventId}`, eventId: joinedEventId, userId: principal.userId, ...(profileName ? { displayName: profileName } : {}), joinedAt, questionnaireStatus: 'NOT_STARTED' }, ConditionExpression: 'attribute_not_exists(PK)' } },
         ...membershipPut,
       ] }));
     } catch (error) {
       if (error instanceof Error && (error.name === 'TransactionCanceledException' || error.name === 'ConditionalCheckFailedException')) {
-        throw new AppError(409, 'ALREADY_JOINED', 'You have already joined this event or your membership changed.');
+        throw new AppError(409, 'ALREADY_JOINED', 'You have already joined this event, matching has already been generated, or your membership changed.');
       }
       throw error;
     }
-    return { eventId: joinedEventId, orgId: joinedRecord.orgId, name: joinedRecord.name, joined: true };
+    return { eventId: joinedEventId, ...(typeof joinedRecord.orgId === 'string' ? { orgId: joinedRecord.orgId } : {}), name: joinedRecord.name, joined: true };
   }
   if (method === 'POST' && event.rawPath?.endsWith('/invite')) {
-    if (!eventId || !orgId) throw new AppError(400, 'INVALID_REQUEST', 'Event id is required.');
-    const rec = await eventRecord(eventId); if (rec.orgId !== orgId) throw new AppError(404, 'NOT_FOUND', 'Event not found.');
+    if (!eventId) throw new AppError(400, 'INVALID_REQUEST', 'Event id is required.');
+    const rec = await eventRecord(eventId);
+    if (typeof rec.orgId === 'string' ? rec.orgId !== orgId : Boolean(orgId)) throw new AppError(404, 'NOT_FOUND', 'Event not found.');
     await assertManage(orgId, String(rec.ownerUserId), principal.userId, principal.groups);
     if (rec.status !== 'open') throw new AppError(409, 'INVALID_LIFECYCLE', 'Only open events can issue invitations.');
+    if (typeof rec.activeDrawId === 'string' && rec.activeDrawId.length > 0) throw new AppError(409, 'EVENT_MATCHED', 'Invitations cannot be issued after Secret Santa matching has been generated.');
     const code = randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase(); const expiresAt = Math.floor(Date.parse(`${rec.participationDeadline}T23:59:59.999Z`) / 1000);
-    await dynamo.send(new PutCommand({ TableName: table(), Item: { PK: `INVITE#${code}`, SK: 'META', eventId, orgId, status: 'active', expiresAt, createdBy: principal.userId }, ConditionExpression: 'attribute_not_exists(PK)' }));
+    await dynamo.send(new PutCommand({ TableName: table(), Item: { PK: `INVITE#${code}`, SK: 'META', eventId, ...(typeof rec.orgId === 'string' ? { orgId: rec.orgId } : {}), status: 'active', expiresAt, createdBy: principal.userId }, ConditionExpression: 'attribute_not_exists(PK)' }));
     return { inviteCode: code, expiresAt };
   }
   if (method === 'POST' && !eventId) {
-    if (!orgId) throw new AppError(400, 'INVALID_REQUEST', 'Organisation id is required.');
-    const role = await orgRole(orgId, principal.userId);
-    if (!isPlatformAdministrator(principal) && role !== 'organisation-administrator' && role !== 'event-organizer') throw new AppError(403, 'FORBIDDEN', 'You cannot create events in this organisation.');
+    if (orgId) {
+      const role = await orgRole(orgId, principal.userId);
+      if (!isPlatformAdministrator(principal) && role !== 'organisation-administrator' && role !== 'event-organizer') throw new AppError(403, 'FORBIDDEN', 'You cannot create events in this organisation.');
+    }
     const body = readBody(event); const name = requiredText(body, 'name', 120); const description = typeof body.description === 'string' ? body.description.trim().slice(0, 3000) : '';
     const eventDate = dateValue(body.eventDate, 'eventDate'); const deadline = dateValue(body.participationDeadline, 'participationDeadline');
     const minBudget = Number(body.minBudget); const maxBudget = Number(body.maxBudget);
     if (!Number.isSafeInteger(minBudget) || !Number.isSafeInteger(maxBudget) || minBudget < 0 || maxBudget < minBudget || maxBudget > 1_000_000) throw new AppError(400, 'INVALID_REQUEST', 'Gift budget range is invalid.');
     if (deadline >= eventDate) throw new AppError(400, 'INVALID_REQUEST', 'Participation deadline must be before the event date.');
+    const currency = typeof body.currency === 'string' ? body.currency.trim().toUpperCase() : 'INR';
+    if (!/^[A-Z]{3}$/.test(currency)) throw new AppError(400, 'INVALID_REQUEST', 'Currency must be a three-letter currency code.');
     const now = new Date().toISOString(); const id = randomUUID(); const status: EventStatus = deadline < now.slice(0, 10) ? 'locked' : 'open';
-    const record = { PK: `EVENT#${id}`, SK: 'META', id, orgId, ownerUserId: principal.userId, name, description, eventDate, participationDeadline: deadline, minBudget, maxBudget, rules: typeof body.rules === 'string' ? body.rules.trim().slice(0, 3000) : '', status, revision: 0, participantVersion: 0, createdAt: now, updatedAt: now, GSI1PK: `ORG#${orgId}`, GSI1SK: `EVENT#${eventDate}#${id}` };
-    await dynamo.send(new PutCommand({ TableName: table(), Item: record, ConditionExpression: 'attribute_not_exists(PK)' }));
+    const profile = await dynamo.send(new GetCommand({ TableName: table(), Key: { PK: `USER#${principal.userId}`, SK: 'PROFILE' }, ConsistentRead: true }));
+    const hostName = typeof profile.Item?.name === 'string' && profile.Item.name.trim()
+      ? profile.Item.name.trim()
+      : typeof principal.name === 'string' && principal.name.trim() ? principal.name.trim() : undefined;
+    const record = { PK: `EVENT#${id}`, SK: 'META', id, ...(orgId ? { orgId, GSI1PK: `ORG#${orgId}`, GSI1SK: `EVENT#${eventDate}#${id}` } : {}), ownerUserId: principal.userId, name, description, eventDate, participationDeadline: deadline, minBudget, maxBudget, currency, rules: typeof body.rules === 'string' ? body.rules.trim().slice(0, 3000) : '', status, revealState: 'not_started', revision: 0, participantVersion: 1, createdAt: now, updatedAt: now };
+    await dynamo.send(new TransactWriteCommand({ TransactItems: [
+      { Put: { TableName: table(), Item: record, ConditionExpression: 'attribute_not_exists(PK)' } },
+      { Put: { TableName: table(), Item: {
+        PK: `EVENT#${id}`, SK: `PARTICIPANT#${principal.userId}`, entityType: 'EVENT_PARTICIPANT',
+        GSI2PK: `USER#${principal.userId}`, GSI2SK: `EVENT#${now}#${id}`, eventId: id,
+        userId: principal.userId, ...(hostName ? { displayName: hostName } : {}), joinedAt: now, questionnaireStatus: 'NOT_STARTED',
+      }, ConditionExpression: 'attribute_not_exists(PK)' } },
+    ] }));
     return record;
   }
   if (!eventId) throw new AppError(400, 'INVALID_REQUEST', 'Event id is required.');
   const record = await eventRecord(eventId);
-  if (!orgId || record.orgId !== orgId) throw new AppError(404, 'NOT_FOUND', 'Event not found.');
+  if (typeof record.orgId === 'string' ? record.orgId !== orgId : Boolean(orgId)) throw new AppError(404, 'NOT_FOUND', 'Event not found.');
   await assertManage(orgId, String(record.ownerUserId), principal.userId, principal.groups);
   if (method === 'GET') {
+    if (record.ownerUserId === principal.userId && !record.activeDrawId) {
+      await new DynamoParticipantRepository(table()).ensureHostParticipant(eventId, principal.userId);
+    }
     const participants = await dynamo.send(new QueryCommand({ TableName: table(), KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)', ExpressionAttributeValues: { ':pk': `EVENT#${eventId}`, ':prefix': 'PARTICIPANT#' } }));
-    return { ...record, participants: participants.Items ?? [] };
+    const { activeDrawId, drawAttemptId, drawLeaseExpiresAt, ...safeRecord } = record;
+    void drawAttemptId;
+    void drawLeaseExpiresAt;
+    return {
+      ...safeRecord,
+      revealState: resolveRevealState(record),
+      hasAssignments: typeof activeDrawId === 'string' && activeDrawId.length > 0,
+      participants: participants.Items ?? [],
+    };
   }
   if (method === 'PATCH') {
     if (record.status === 'completed' || record.status === 'cancelled') throw new AppError(409, 'INVALID_LIFECYCLE', 'Completed or cancelled events cannot be edited.');
@@ -229,6 +372,13 @@ export const manageEvents = async (event: APIGatewayProxyEventV2) => {
   }
   if (method === 'DELETE') {
     if (record.status !== 'draft' && record.status !== 'cancelled') throw new AppError(409, 'INVALID_LIFECYCLE', 'Only draft or cancelled events can be deleted.');
+    if (typeof record.activeDrawId === 'string' && record.activeDrawId.length > 0) {
+      throw new AppError(409, 'EVENT_HAS_DEPENDENT_DATA', 'This event has generated Secret Santa assignments and cannot be deleted.');
+    }
+    const nowMs = Date.now();
+    if (record.drawInProgress === true && typeof record.drawLeaseExpiresAt === 'number' && record.drawLeaseExpiresAt >= nowMs) {
+      throw new AppError(409, 'MATCHING_IN_PROGRESS', 'Secret Santa matching generation is currently in progress. Wait for it to finish before deleting.');
+    }
     const [participants, privateResponses] = await Promise.all([
       dynamo.send(new QueryCommand({
         TableName: table(),
@@ -245,13 +395,19 @@ export const manageEvents = async (event: APIGatewayProxyEventV2) => {
         ConsistentRead: true,
       })),
     ]);
-    if ((participants.Items?.length ?? 0) > 0 || (privateResponses.Items?.length ?? 0) > 0) {
+    const hasPrivateResponses = (privateResponses.Count ?? privateResponses.Items?.length ?? 0) > 0;
+    if ((participants.Items?.length ?? 0) > 0 || hasPrivateResponses) {
       throw new AppError(409, 'EVENT_HAS_DEPENDENT_DATA', 'This event has participants or private questionnaire responses and cannot be deleted.');
     }
-    const deleteNames: Record<string, string> = { '#status': 'status', '#revision': 'revision', '#participantVersion': 'participantVersion' };
-    const deleteValues: Record<string, unknown> = { ':owner': String(record.ownerUserId), ':status': record.status };
-    const deleteConditions = ['ownerUserId = :owner', '#status = :status'];
-    for (const [field, placeholder] of [['revision', ':revision'], ['participantVersion', ':participantVersion']] as const) {
+    const deleteNames: Record<string, string> = { '#status': 'status', '#revision': 'revision', '#participantVersion': 'participantVersion', '#exclusionVersion': 'exclusionVersion' };
+    const deleteValues: Record<string, unknown> = { ':owner': String(record.ownerUserId), ':status': record.status, ':false': false, ':now': nowMs };
+    const deleteConditions = [
+      'ownerUserId = :owner',
+      '#status = :status',
+      'attribute_not_exists(activeDrawId)',
+      '(attribute_not_exists(drawInProgress) OR drawInProgress = :false OR drawLeaseExpiresAt < :now)',
+    ];
+    for (const [field, placeholder] of [['revision', ':revision'], ['participantVersion', ':participantVersion'], ['exclusionVersion', ':exclusionVersion']] as const) {
       if (record[field] === undefined) deleteConditions.push(`attribute_not_exists(#${field})`);
       else {
         deleteConditions.push(`#${field} = ${placeholder}`);
@@ -272,6 +428,27 @@ export const manageEvents = async (event: APIGatewayProxyEventV2) => {
       }
       throw error;
     }
+    // Best-effort cleanup of related exclusions in Main. Inactive unactivated ASSIGNMENT# rows in Vault
+    // are intentionally left orphaned and remain unreachable without activeDrawId.
+    let exclusiveStartKey: Record<string, unknown> | undefined;
+    do {
+      const exclusions = await dynamo.send(new QueryCommand({
+        TableName: table(),
+        KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+        ExpressionAttributeValues: { ':pk': `EVENT#${eventId}`, ':prefix': 'EXCLUSION#' },
+        ConsistentRead: true,
+        ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {}),
+      }));
+      for (const item of exclusions?.Items ?? []) {
+        if (typeof item.PK === 'string' && typeof item.SK === 'string') {
+          await dynamo.send(new DeleteCommand({
+            TableName: table(),
+            Key: { PK: item.PK, SK: item.SK },
+          }));
+        }
+      }
+      exclusiveStartKey = exclusions?.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (exclusiveStartKey);
     return { id: eventId, deleted: true };
   }
   throw new AppError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed.');

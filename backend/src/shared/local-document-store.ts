@@ -12,6 +12,7 @@ type WriteAction = { Put?: Item; Update?: Item; Delete?: Item };
 
 export const LOCAL_MAIN_TABLE = 'sss-local-main';
 export const LOCAL_VAULT_TABLE = 'sss-local-vault';
+export const LOCAL_CHAT_TABLE = 'sss-local-chat';
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../');
 export const LOCAL_DATA_FILE = resolve(repositoryRoot, '.local-data/secret-santa.json');
@@ -102,19 +103,52 @@ const splitTopLevel = (text: string, separator: string): string[] => {
   return parts;
 };
 
+const unwrapParens = (text: string): string => {
+  let trimmed = text.trim();
+  while (trimmed.startsWith('(') && trimmed.endsWith(')')) {
+    let depth = 0;
+    let wrapsWhole = true;
+    for (let index = 0; index < trimmed.length - 1; index += 1) {
+      if (trimmed[index] === '(') depth += 1;
+      else if (trimmed[index] === ')') depth -= 1;
+      if (depth === 0) {
+        wrapsWhole = false;
+        break;
+      }
+    }
+    if (!wrapsWhole) break;
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+};
+
+const evaluateCondition = (item: Item | undefined, raw: string, names: Record<string, string>, values: Record<string, unknown>): boolean => {
+  const expression = unwrapParens(raw);
+  if (!expression) return true;
+  const orParts = splitTopLevel(expression, ' OR ');
+  if (orParts.length > 1) return orParts.some((part) => evaluateCondition(item, part, names, values));
+  const andParts = splitTopLevel(expression, ' AND ');
+  if (andParts.length > 1) return andParts.every((part) => evaluateCondition(item, part, names, values));
+
+  const absent = expression.match(/^attribute_not_exists\(([^)]+)\)$/);
+  if (absent) return item?.[attributeName(capture(absent, 1).trim(), names)] === undefined;
+  const exists = expression.match(/^attribute_exists\(([^)]+)\)$/);
+  if (exists) return item?.[attributeName(capture(exists, 1).trim(), names)] !== undefined;
+  const comparison = expression.match(/^(.+?)\s*(>=|<=|=|>|<)\s*(.+)$/);
+  if (!comparison || !item) return false;
+  const left = item[attributeName(capture(comparison, 1).trim(), names)];
+  const op = capture(comparison, 2);
+  const right = valueOf(capture(comparison, 3), values);
+  if (op === '=') return left === right;
+  if (op === '>=') return typeof left === 'string' && typeof right === 'string' ? left >= right : typeof left === 'number' && typeof right === 'number' && left >= right;
+  if (op === '<=') return typeof left === 'string' && typeof right === 'string' ? left <= right : typeof left === 'number' && typeof right === 'number' && left <= right;
+  if (typeof left !== 'number' || typeof right !== 'number') return false;
+  return op === '>' ? left > right : left < right;
+};
+
 const conditionPasses = (item: Item | undefined, expression: unknown, names: Record<string, string>, values: Record<string, unknown>) => {
   if (typeof expression !== 'string' || !expression.trim()) return true;
-  return splitTopLevel(expression, ' AND ').every((condition) => {
-    const absent = condition.match(/^attribute_not_exists\(([^)]+)\)$/);
-    if (absent) return item?.[attributeName(capture(absent, 1).trim(), names)] === undefined;
-    const exists = condition.match(/^attribute_exists\(([^)]+)\)$/);
-    if (exists) return item?.[attributeName(capture(exists, 1).trim(), names)] !== undefined;
-    const comparison = condition.match(/^(.+?)\s*(=|>)\s*(.+)$/);
-    if (!comparison || !item) return false;
-    const left = item[attributeName(capture(comparison, 1).trim(), names)];
-    const right = valueOf(capture(comparison, 3), values);
-    return capture(comparison, 2) === '=' ? left === right : typeof left === 'number' && typeof right === 'number' && left > right;
-  });
+  return evaluateCondition(item, expression, names, values);
 };
 
 const updateItem = (state: LocalState, input: Item): Item | undefined => {

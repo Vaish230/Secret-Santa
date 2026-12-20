@@ -59,14 +59,15 @@ describe('Phase 5 participant and questionnaire APIs', () => {
     const result = await handleQuestionnaire(makeEvent({ method: 'PUT', path: `${questionnaireRoute}/me`, params: { orgId: 'org-1', eventId: 'event-1', scope: 'me' }, body: {
       ...emptyAnswers, interests: ['Reading'], favouriteColours: ['Green'], hobbies: ['Gardening'],
       additionalInformation: 'No rush', customAnswers: { '123e4567-e89b-42d3-a456-426614174002': 'Reusable items' },
+      consentToShareGiftPreferences: true,
     } }));
     const transaction = send.mock.calls[3]?.[0];
     expect(transaction).toBeInstanceOf(TransactWriteCommand);
     expect((transaction as TransactWriteCommand).input.TransactItems).toEqual(expect.arrayContaining([
-      expect.objectContaining({ Put: expect.objectContaining({ TableName: 'vault', Item: expect.objectContaining({ PK: 'EVENT#event-1', SK: 'PRIVATE#participant-a', userId: 'participant-a' }) }) }),
+      expect.objectContaining({ Put: expect.objectContaining({ TableName: 'vault', Item: expect.objectContaining({ PK: 'EVENT#event-1', SK: 'PRIVATE#participant-a', userId: 'participant-a', answers: expect.objectContaining({ consentToShareGiftPreferences: true }) }) }) }),
       expect.objectContaining({ Update: expect.objectContaining({ TableName: 'main', Key: { PK: 'EVENT#event-1', SK: 'PARTICIPANT#participant-a' }, ExpressionAttributeValues: expect.objectContaining({ ':status': 'SUBMITTED' }) }) }),
     ]));
-    expect(result).toMatchObject({ answers: { schemaVersion: 2, interests: ['Reading'], favouriteColours: ['Green'], customAnswers: { '123e4567-e89b-42d3-a456-426614174002': 'Reusable items' } } });
+    expect(result).toMatchObject({ answers: { schemaVersion: 2, interests: ['Reading'], favouriteColours: ['Green'], customAnswers: { '123e4567-e89b-42d3-a456-426614174002': 'Reusable items' }, consentToShareGiftPreferences: true } });
   });
 
   it('rejects a missing required custom questionnaire answer without writing private data', async () => {
@@ -234,21 +235,16 @@ describe('Phase 5 participant and questionnaire APIs', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it('rejects duplicate registration when the conditional participant write conflicts', async () => {
+  it('treats an existing participant join as idempotent without creating a duplicate', async () => {
     process.env.MAIN_TABLE_NAME = 'main';
     const send = vi.spyOn(dynamo, 'send');
     send.mockResolvedValueOnce({ Item: { eventId: 'event-1', orgId: 'org-1', status: 'active', expiresAt: Math.floor(Date.now() / 1000) + 60 } } as never);
     send.mockResolvedValueOnce({ Item: { id: 'event-1', orgId: 'org-1', name: 'Exchange', status: 'open', participationDeadline: '2099-12-20' } } as never);
-    send.mockResolvedValueOnce({ Item: { PK: 'ORG#org-1', SK: 'MEMBER#participant-a' } } as never);
-    send.mockResolvedValueOnce({ Item: { name: 'Existing profile name' } } as never);
-    send.mockRejectedValueOnce(Object.assign(new Error('Conditional write failed'), { name: 'TransactionCanceledException' }));
+    send.mockResolvedValueOnce({ Item: { userId: 'participant-a' } } as never);
     await expect(manageEvents(makeEvent({ method: 'POST', path: '/events/join', body: { inviteCode: 'INVITE' } })))
-      .rejects.toMatchObject({ status: 409, code: 'ALREADY_JOINED' });
-    const transaction = send.mock.calls[4]?.[0] as TransactWriteCommand;
-    expect(transaction.input.TransactItems).toEqual(expect.arrayContaining([
-      expect.objectContaining({ Update: expect.objectContaining({ UpdateExpression: expect.stringContaining('participantVersion'), ConditionExpression: '#status = :open' }) }),
-      expect.objectContaining({ Put: expect.objectContaining({ ConditionExpression: 'attribute_not_exists(PK)' }) }),
-    ]));
+      .resolves.toMatchObject({ eventId: 'event-1', joined: true });
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send.mock.calls.some(([command]) => command instanceof TransactWriteCommand)).toBe(false);
   });
 
   it('replaces a participant’s prior response when editing and derives the Vault key from JWT identity', async () => {

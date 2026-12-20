@@ -48,6 +48,20 @@ describe('saved Gift Profile state', () => {
     expect(html).not.toMatch(/<(input|textarea|select)\b/i);
   });
 
+  it('shows consented recipient preferences without owner-only copy or edit controls', () => {
+    const html = renderToStaticMarkup(createElement(GiftProfileView, {
+      answers: { ...savedAnswers, consentToShareGiftPreferences: true },
+      questions,
+      viewAsRecipient: true,
+    }));
+
+    expect(html).toContain('Recipient Gift Preferences');
+    expect(html).toContain('These gift preferences were shared by your recipient.');
+    expect(html).toContain('Technology');
+    expect(html).not.toContain('Edit My Preferences');
+    expect(html).not.toContain('private to you');
+  });
+
   it('hides empty optional sections', () => {
     const html = renderToStaticMarkup(createElement(GiftProfileView, {
       answers: { ...EMPTY_QUESTIONNAIRE_ANSWERS, interests: ['Reading'] }, questions: [], onEdit: () => undefined,

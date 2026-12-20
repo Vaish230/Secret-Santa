@@ -18,6 +18,7 @@ describe('Phase 2 infrastructure security', () => {
       userPoolClient: auth.userPoolClient,
       mainTable: data.mainTable,
       vaultTable: data.vaultTable,
+      chatTable: data.chatTable,
     });
     const template = Template.fromStack(api);
 
@@ -42,6 +43,10 @@ describe('Phase 2 infrastructure security', () => {
       'DELETE /orgs/{orgId}/events/{eventId}/participants/{userId}',
       'GET /orgs/{orgId}/events/{eventId}/questionnaire/{scope}',
       'PUT /orgs/{orgId}/events/{eventId}/questionnaire/{scope}',
+      'GET /orgs/{orgId}/events/{eventId}/chat',
+      'POST /orgs/{orgId}/events/{eventId}/chat',
+      'GET /orgs/{orgId}/events/{eventId}/chat/unread',
+      'POST /orgs/{orgId}/events/{eventId}/chat/read',
     ]) {
       template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
         RouteKey: route,

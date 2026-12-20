@@ -21,7 +21,7 @@ const FEATURES = [
     icon: ShieldCheck,
     tone: 'active' as const,
     title: 'Private Gift Preferences',
-    description: 'Share the gift ideas and details that will help your group choose thoughtful presents.',
+    description: 'Share the gift ideas and details that help everyone choose a thoughtful present.',
   },
   {
     icon: Sparkles,
@@ -33,7 +33,7 @@ const FEATURES = [
     icon: MessageSquareLock,
     tone: 'crimson' as const,
     title: 'Celebrate Together',
-    description: 'Keep event details and participants together as your group gets ready to exchange gifts.',
+    description: 'Keep event details and participants together as everyone gets ready to exchange gifts.',
   },
 ];
 

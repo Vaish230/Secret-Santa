@@ -21,7 +21,7 @@ export interface OrganizationMembership {
 
 export interface EventAccessRecord {
   id: string;
-  orgId: string;
+  orgId?: string;
   ownerUserId: string;
 }
 
