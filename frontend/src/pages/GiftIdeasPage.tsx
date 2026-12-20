@@ -82,19 +82,19 @@ export const GiftIdeasPage = ({ event }: { event?: EventSummary }) => {
           </p>
         </div>
 
-        {event ? <Button variant="ai" disabled={recommendationsLoading || !event.hasAssignments || !['revealed', 'completed'].includes(String(event.revealState))} onClick={() => void loadRecommendations()}>
+        {event ? <Button variant="ai" disabled={recommendationsLoading || !event.hasAssignments} onClick={() => void loadRecommendations()}>
           <Sparkles size={16} /><span>{recommendationsLoading ? 'Finding ideas…' : 'Get personalized ideas'}</span>
         </Button> : <Button variant="outline" onClick={() => setSelectedBudget('all')}><Sparkles size={16} /><span>Show all sample ideas</span></Button>}
       </div>
 
       {!event && <Card style={{ marginBottom: '1.5rem' }}>
-        <p style={{ margin: 0 }}>To get recommendations for an assigned recipient, open an event and choose its Gift Ideas tab after the assignment reveal.</p>
+        <p style={{ margin: 0 }}>To get recommendations for an assigned recipient, open an event and choose Gift Ideas after matching.</p>
         <LinkButton to="/events" variant="primary" size="sm" style={{ marginTop: '.75rem' }}>Open My Events</LinkButton>
       </Card>}
       {event && <Card aria-live="polite" style={{ marginBottom: '1.5rem' }}>
         <h2 style={{ color: 'var(--color-navy-900)', marginTop: 0 }}>Ideas for your assigned recipient</h2>
-        {!event.hasAssignments || !['revealed', 'completed'].includes(String(event.revealState))
-          ? <p style={{ marginBottom: 0 }}>Personalized recommendations open after matching and the assignment reveal.</p>
+        {!event.hasAssignments
+          ? <p style={{ marginBottom: 0 }}>Personalized recommendations open after the Host generates matching.</p>
           : <p style={{ marginBottom: 0 }}>Recommendations use only the recipient preferences they chose to share and this event’s budget ({event.currency ?? 'INR'} {event.minBudget}–{event.maxBudget}).</p>}
         {recommendationsError && <p role="alert" style={{ color: 'var(--color-danger-700, #9b1c1c)' }}>{recommendationsError}</p>}
         {recommendations?.status && recommendations.status !== 'SHARED' && <p role="status">The recipient has not shared a completed gift profile, so personalized recommendations are unavailable.</p>}

@@ -28,9 +28,7 @@ export const handleGiftRecommendations = async (event: APIGatewayProxyEventV2): 
   const record = await getEventRecord(eventId);
   assertEventScope(orgId, record);
   await requireEventParticipant(eventId, principal);
-  if (!record.activeDrawId || !['revealed', 'completed'].includes(String(record.revealState))) {
-    throw new AppError(409, 'ASSIGNMENT_NOT_AVAILABLE', 'Gift recommendations are available after the Host starts the assignment reveal.');
-  }
+  if (!record.activeDrawId) throw new AppError(409, 'ASSIGNMENT_NOT_AVAILABLE', 'Gift recommendations are available after the Host generates matching.');
   const env = loadEnv();
   if (!env.BEDROCK_MODEL_ID) throw new AppError(503, 'BEDROCK_NOT_CONFIGURED', 'Gift recommendations are not configured for this environment.');
   const main = mainTable();

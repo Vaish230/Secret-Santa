@@ -52,19 +52,24 @@ describe('Reveal Party lifecycle and assignment gating', () => {
   const assignment = (user = HOST, extra: Record<string, string> = {}) => handleMatching(makeEvent('GET', `/events/${eventId}/assignment/me`, user, undefined, { eventId, ...extra }));
   const reveal = (action: 'start' | 'complete', user = HOST) => manageEvents(makeEvent('POST', `/events/${eventId}/reveal/${action}`, user, {}, { eventId, action }));
 
-  it('denies assignment access before Reveal Party, then permits each participant only their own view', async () => {
+  it('allows only each participant to retrieve their own assignment before Reveal Party', async () => {
+    await expect(assignment()).rejects.toMatchObject({ status: 404, code: 'MATCHING_NOT_GENERATED' });
     await generate();
     const stored = (await store.send(new GetCommand({ TableName: LOCAL_MAIN_TABLE, Key: { PK: `EVENT#${eventId}`, SK: 'META' } }))) as { Item?: Record<string, unknown> };
     expect(stored.Item?.revealState).toBe('not_started');
-    await expect(assignment()).rejects.toMatchObject({ status: 403, code: 'REVEAL_NOT_STARTED' });
-    await reveal('start');
-    const hostView = await assignment(HOST, { requestedUserId: 'reveal-friend' }) as Record<string, unknown>;
-    const friendView = await assignment('reveal-friend') as Record<string, unknown>;
+    const hostView = await assignment() as Record<string, unknown>;
     expect(hostView).toHaveProperty('eventId', eventId);
+    expect(hostView).toHaveProperty('recipientDisplayName');
+    expect(JSON.stringify(hostView)).not.toMatch(/giverUserId|recipientUserId|reveal-friend/);
+    const friendView = await assignment('reveal-friend') as Record<string, unknown>;
     expect(friendView).toHaveProperty('eventId', eventId);
-    for (const view of [hostView, friendView]) {
-      expect(JSON.stringify(view)).not.toMatch(/reveal-host|reveal-friend|giverUserId|recipientUserId|cognito/i);
-    }
+    expect(JSON.stringify(friendView)).not.toMatch(/giverUserId|recipientUserId|reveal-host/);
+    await expect(assignment('outsider')).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await reveal('start');
+    const spoofedHostView = await assignment(HOST, { giverUserId: 'reveal-friend' }) as Record<string, unknown>;
+    expect(spoofedHostView).toEqual(hostView);
+    await expect(assignment(HOST, { requestedUserId: 'reveal-friend' })).resolves.toEqual(hostView);
+    expect(JSON.stringify([hostView, friendView])).not.toMatch(/giverUserId|recipientUserId|assignments|reveal-friend|reveal-host/);
   });
 
   it('limits reveal management to the Host and rejects missing draws and invalid transitions', async () => {

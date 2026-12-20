@@ -74,12 +74,6 @@ export const handleMatching = async (event: APIGatewayProxyEventV2): Promise<unk
   // Private participant assignment reveal (strictly JWT sub; never returns email or internal IDs)
   if (path.endsWith('/assignment/me') && method === 'GET') {
     await requireEventParticipant(eventId, principal);
-    const hasActiveDraw = typeof record.activeDrawId === 'string' && record.activeDrawId.length > 0;
-    if (!hasActiveDraw) return service.getMyAssignment(eventId, record, principal.userId);
-    const legacyAlreadyRevealed = hasActiveDraw && record.revealState === undefined;
-    if (record.revealState !== 'revealed' && record.revealState !== 'completed' && !legacyAlreadyRevealed) {
-      throw new AppError(403, 'REVEAL_NOT_STARTED', 'The Host has not started Reveal Party for this event yet.');
-    }
     return service.getMyAssignment(eventId, record, principal.userId);
   }
 

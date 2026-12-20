@@ -359,7 +359,8 @@ export const manageEvents = async (event: APIGatewayProxyEventV2) => {
     const status = updates.status;
     if (status !== undefined && !['draft', 'open', 'locked', 'completed', 'cancelled'].includes(String(status))) throw new AppError(400, 'INVALID_REQUEST', 'Event status is invalid.');
     if (status === 'completed' && record.status !== 'locked') throw new AppError(409, 'INVALID_LIFECYCLE', 'Only locked events can be completed.');
-    if (status === 'open' && String(record.participationDeadline) < new Date().toISOString().slice(0, 10)) throw new AppError(409, 'INVALID_LIFECYCLE', 'Past-deadline events cannot be reopened.');
+    if (status === 'open' && resultingDeadline < new Date().toISOString().slice(0, 10)) throw new AppError(409, 'INVALID_LIFECYCLE', 'Past-deadline events cannot be reopened.');
+    if (status === 'open' && record.status !== 'open' && typeof record.activeDrawId === 'string' && record.activeDrawId.length > 0) throw new AppError(409, 'EVENT_MATCHED', 'A matched event cannot be reopened for participant changes. Existing assignments remain active.');
     const names: Record<string, string> = { '#revision': 'revision' }; const values: Record<string, unknown> = { ':updated': new Date().toISOString(), ':zero': 0, ':one': 1 }; const parts = ['updatedAt = :updated', '#revision = if_not_exists(#revision, :zero) + :one'];
     for (const [index, [key, value]] of Object.entries(updates).entries()) { names[`#k${index}`] = key; values[`:v${index}`] = value; parts.push(`#k${index} = :v${index}`); }
     if (updates.eventDate !== undefined) {

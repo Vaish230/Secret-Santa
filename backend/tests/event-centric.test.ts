@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { APIGatewayProxyEventV2 } from 'aws-lambda';
-import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 const envBefore = Object.fromEntries(['STAGE', 'LOCAL_TEST_MODE', 'NODE_ENV', 'MAIN_TABLE_NAME', 'VAULT_TABLE_NAME', 'CHAT_TABLE_NAME', 'LOCAL_DATA_FILE'].map((key) => [key, process.env[key]]));
@@ -95,6 +95,40 @@ describe('event-centric creation with group-event compatibility', () => {
     const chat = await handleChat(makeEvent('GET', `/events/${eventId}/chat`, HOST, undefined, { eventId })) as Record<string, unknown>;
     expect(chat).toHaveProperty('conversations');
     expect(JSON.stringify(chat)).not.toMatch(/standalone-host|standalone-friend|recipientUserId|giverUserId/);
+  });
+
+  it('persists complete and partial settings updates and reopens against the resulting deadline', async () => {
+    const created = await manageEvents(makeEvent('POST', '/events', HOST, createInput(`Settings ${nextEvent}`))) as Record<string, unknown>;
+    const eventId = String(created.id);
+    const updated = await manageEvents(makeEvent('PATCH', `/events/${eventId}/manage`, HOST, {
+      name: 'Updated event', participationDeadline: '2099-12-21', maxBudget: 95,
+    }, { eventId })) as Record<string, unknown>;
+    expect(updated).toMatchObject({ name: 'Updated event', participationDeadline: '2099-12-21', maxBudget: 95, minBudget: 20, currency: 'CAD' });
+    const persisted = await manageEvents(makeEvent('GET', `/events/${eventId}/manage`, HOST, undefined, { eventId })) as Record<string, unknown>;
+    expect(persisted).toMatchObject({ name: 'Updated event', participationDeadline: '2099-12-21', maxBudget: 95, minBudget: 20, currency: 'CAD' });
+    await expect(manageEvents(makeEvent('PATCH', `/events/${eventId}/manage`, HOST, { status: 'open', participationDeadline: '2000-01-01' }, { eventId })))
+      .rejects.toMatchObject({ status: 409, code: 'INVALID_LIFECYCLE' });
+  });
+
+  it('requires an explicit reopen after a deadline extension and keeps matched rosters locked', async () => {
+    const created = await manageEvents(makeEvent('POST', '/events', HOST, createInput(`Reopen ${nextEvent}`))) as Record<string, unknown>;
+    const eventId = String(created.id);
+    await store.send(new UpdateCommand({ TableName: LOCAL_MAIN_TABLE, Key: { PK: `EVENT#${eventId}`, SK: 'META' }, UpdateExpression: 'SET #status = :locked', ExpressionAttributeNames: { '#status': 'status' }, ExpressionAttributeValues: { ':locked': 'locked' } }));
+    const deadlineOnly = await manageEvents(makeEvent('PATCH', `/events/${eventId}/manage`, HOST, { participationDeadline: '2099-12-21' }, { eventId })) as Record<string, unknown>;
+    expect(deadlineOnly.status).toBe('locked');
+    const reopened = await manageEvents(makeEvent('PATCH', `/events/${eventId}/manage`, HOST, { status: 'open' }, { eventId })) as Record<string, unknown>;
+    expect(reopened).toMatchObject({ status: 'open', participationDeadline: '2099-12-21', revealState: 'not_started' });
+    const invitation = await manageEvents(makeEvent('POST', `/events/${eventId}/invite`, HOST, {}, { eventId })) as { inviteCode: string };
+    await manageEvents(makeEvent('POST', '/events/join', 'reopen-friend', { inviteCode: invitation.inviteCode }));
+
+    await handleMatching(makeEvent('POST', `/events/${eventId}/matching/generate`, HOST, {}, { eventId }));
+    const matchedMeta = await store.send(new GetCommand({ TableName: LOCAL_MAIN_TABLE, Key: { PK: `EVENT#${eventId}`, SK: 'META' } })) as { Item?: Record<string, unknown> };
+    const drawId = matchedMeta.Item?.activeDrawId;
+    await expect(manageEvents(makeEvent('PATCH', `/events/${eventId}/manage`, HOST, { status: 'locked' }, { eventId }))).resolves.toMatchObject({ status: 'locked' });
+    await expect(manageEvents(makeEvent('PATCH', `/events/${eventId}/manage`, HOST, { status: 'open' }, { eventId }))).rejects.toMatchObject({ status: 409, code: 'EVENT_MATCHED' });
+    await expect(manageEvents(makeEvent('POST', `/events/${eventId}/invite`, HOST, {}, { eventId }))).rejects.toMatchObject({ status: 409, code: 'INVALID_LIFECYCLE' });
+    const after = await store.send(new GetCommand({ TableName: LOCAL_MAIN_TABLE, Key: { PK: `EVENT#${eventId}`, SK: 'META' } })) as { Item?: Record<string, unknown> };
+    expect(after.Item?.activeDrawId).toBe(drawId);
   });
 
   it('continues to create, retrieve, invite, and join existing organization-linked events', async () => {

@@ -1,5 +1,5 @@
 import { Lock, MessageSquareLock, RefreshCw, Send, ShieldCheck } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AnonymousChatConversation, AnonymousChatRelationship, AnonymousChatMessage } from '@sss/shared';
 import { Link } from 'react-router';
 import { apiGet, apiPost } from '../api/client';
@@ -14,6 +14,8 @@ interface ChatProps { eventId?: string; orgId?: string; embedded?: boolean }
 export const AnonymousChatPage = ({ eventId, orgId, embedded = false }: ChatProps) => {
   const [conversations, setConversations] = useState<AnonymousChatConversation[]>([]);
   const [selected, setSelected] = useState<AnonymousChatRelationship | null>(null);
+  const selectedRef = useRef<AnonymousChatRelationship | null>(null);
+  const [unread, setUnread] = useState<Partial<Record<AnonymousChatRelationship, number>>>({});
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -26,27 +28,35 @@ export const AnonymousChatPage = ({ eventId, orgId, embedded = false }: ChatProp
     try {
       const response = await apiGet<ChatResponse>(path);
       setConversations(response.conversations);
-      const mostRecent = response.conversations
-        .map((conversation) => ({ conversation, latest: conversation.messages.at(-1)?.createdAt ?? '' }))
-        .sort((left, right) => right.latest.localeCompare(left.latest))[0];
-      const activeConversation = mostRecent?.latest
-        ? mostRecent.conversation
-        : response.conversations.find((conversation) => conversation.relationship === 'ASSIGNED_RECIPIENT') ?? response.conversations[0];
-      setSelected(activeConversation?.relationship ?? null);
+      setSelected((current) => response.conversations.some((conversation) => conversation.relationship === current)
+        ? current
+        : response.conversations.find((conversation) => conversation.relationship === 'ASSIGNED_RECIPIENT')?.relationship ?? response.conversations[0]?.relationship ?? null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Chat could not be loaded.');
     } finally { setLoading(false); }
   }, [path]);
 
+  useEffect(() => { selectedRef.current = selected; }, [selected]);
+
+  const refreshUnread = useCallback(async () => {
+    if (!path) return;
+    try {
+      const response = await apiGet<{ unread: Array<{ relationship: AnonymousChatRelationship; count: number }> }>(`${path}/unread`);
+      setUnread(Object.fromEntries(response.unread.map((item) => [item.relationship, item.count])));
+    } catch { /* Keep the last known per-conversation counts if a poll fails. */ }
+  }, [path]);
+
   useEffect(() => {
     void refresh();
+    void refreshUnread();
     const timer = window.setInterval(() => {
       void refresh().then(async () => {
-        if (path && selected) await apiPost<{ markedRead: boolean }>(`${path}/read`, { relationship: selected });
+        if (path && selectedRef.current) await apiPost<{ markedRead: boolean }>(`${path}/read`, { relationship: selectedRef.current });
       });
+      void refreshUnread();
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [path, refresh, selected]);
+  }, [path, refresh, refreshUnread]);
   const active = conversations.find((chat) => chat.relationship === selected);
 
   useEffect(() => {
@@ -87,6 +97,14 @@ export const AnonymousChatPage = ({ eventId, orgId, embedded = false }: ChatProp
         </div>
       </div>
       {error && <div role="alert" style={{ padding: '0.75rem 1.25rem', color: 'var(--color-danger-700, #9b1c1c)' }}>{error}</div>}
+      {conversations.length > 1 && <div role="group" aria-label="Choose anonymous conversation" style={{ display: 'flex', gap: '.5rem', padding: '1rem 1.25rem 0', flexWrap: 'wrap' }}>
+        {conversations.map((conversation) => {
+          const label = conversation.relationship === 'YOUR_SECRET_SANTA' ? 'Your Secret Santa' : 'Your recipient';
+          return <Button key={conversation.relationship} type="button" variant={selected === conversation.relationship ? 'primary' : 'outline'} aria-pressed={selected === conversation.relationship} onClick={() => setSelected(conversation.relationship)}>
+            <span>{label}</span>{(unread[conversation.relationship] ?? 0) > 0 && <span aria-label={`${unread[conversation.relationship]} unread messages`}> · {unread[conversation.relationship]}</span>}
+          </Button>;
+        })}
+      </div>}
       <div aria-live="polite" style={{ padding: '1.35rem', display: 'flex', flexDirection: 'column', gap: '0.9rem', minHeight: 300, maxHeight: 420, overflowY: 'auto', background: 'var(--color-ice-50)' }}>
         {!active?.messages.length ? <p style={{ margin: 'auto', color: 'var(--color-ink-500)' }}>No messages yet. Send a note to start the conversation.</p> : active.messages.map((message) => {
           const isMine = message.sender === 'You';

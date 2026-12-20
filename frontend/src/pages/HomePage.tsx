@@ -41,7 +41,10 @@ const FAQS = [
   { question: 'How do I start an exchange?', answer: 'Create an event, set its budget and dates, then invite the people taking part.' },
   { question: 'How do participants join?', answer: 'They sign in, open the event invitation link or enter its code, and join the event.' },
   { question: 'Can anyone else see my gift preferences?', answer: 'Your questionnaire answers stay private. After matching, only the preferences you opted to share can be shown to your assigned giver.' },
-  { question: 'When can I see my assignment?', answer: 'The Host generates the draw and starts the reveal. Your assignment is shown only to you.' },
+  { question: 'When can I see my assignment?', answer: 'As soon as the Host generates matching, you can privately view your own recipient. This is separate from Reveal Party.' },
+  { question: 'How does anonymous chat work?', answer: 'After matching, chat with your Secret Santa and your recipient using separate anonymous conversations. Names and assignments are not shown in chat.' },
+  { question: 'How do personalized gift ideas work?', answer: 'After matching, recommendations use only preferences your recipient chose to share and stay within the event budget.' },
+  { question: 'How are Reveal Party clues created?', answer: 'A friendship observation is eligible only when its author consents and the person described separately agrees to be described.' },
 ];
 
 export const HomePage = () => {
@@ -163,14 +166,16 @@ export const HomePage = () => {
       <section aria-labelledby="sss-how-it-works">
         <div className="sss-section-heading">
           <h2 id="sss-how-it-works">How it works</h2>
-          <p>Set up the exchange, share your preferences and take part in the reveal.</p>
+          <p>Join, get matched privately, prepare a thoughtful gift and celebrate together.</p>
         </div>
         <div className="sss-grid-4">
           {[
-            ['1', 'Create an event', 'Choose a date, budget and event settings.'],
-            ['2', 'Invite everyone', 'Share the event invite so participants can join.'],
-            ['3', 'Add gift preferences', 'Participants complete their private questionnaire.'],
-            ['4', 'Reveal and celebrate', 'The Host generates the draw and starts the event reveal.'],
+            ['1', 'Create or join', 'Set up an event or join with an invitation.'],
+            ['2', 'Share preferences', 'Complete gift preferences and kind friendship observations with separate consent.'],
+            ['3', 'Get matched privately', 'The Host generates matching. Each participant can immediately see only their own recipient.'],
+            ['4', 'Plan and chat', 'Explore consented Gift Ideas and switch between your two anonymous chats.'],
+            ['5', 'Submit your gift', 'Upload a gift photo before the Host starts Reveal Party.'],
+            ['6', 'Reveal together', 'Guess the giver, enjoy eligible clues and see the results.'],
           ].map(([step, title, description]) => (
             <Card key={step}>
               <div aria-hidden="true" className="sss-step-number">{step}</div>

@@ -341,6 +341,25 @@ export const EventDashboardPage = () => {
     }
   };
 
+  const handleReopen = async () => {
+    if (!event || event.status !== 'locked' || event.hasAssignments || !editForm) return;
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    if (!editForm.participationDeadline || editForm.participationDeadline < todayUtc) {
+      setError('Set the participation deadline to today or a future UTC date, then save before reopening.');
+      return;
+    }
+    if (!window.confirm('Reopen this event for participants through the end of the selected UTC deadline date?')) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = await apiPatch<Partial<EventSummary>>(eventApiPath(event, '/manage'), { status: 'open' });
+      setEvent((current) => current ? { ...current, ...updated } : current);
+      setActionNotice('Event reopened. Participants can join through the end of the deadline date (UTC).');
+    } catch (reopenError) {
+      setError(reopenError instanceof Error ? reopenError.message : 'Unable to reopen event.');
+    } finally { setSaving(false); }
+  };
+
   const handleInvite = async () => {
     if (!event) return;
     setInviteLoading(true);
@@ -534,15 +553,15 @@ export const EventDashboardPage = () => {
           <p className="sss-page-subtitle">{event.name}{organizationName ? ` · ${organizationName}` : ''}</p>
         </div>
 
-        {event.hasAssignments && event.isParticipant && (event.revealState === 'revealed' || event.revealState === 'completed') ? (
-          <LinkButton to={eventDashboardUrl(event, { orgName: organizationName, tab: 'reveal-party' })} variant="primary">
+        {event.hasAssignments && event.isParticipant ? (
+          <LinkButton to={eventRevealUrl(event, organizationName)} variant="primary">
             <Eye size={16} />
-            <span>Open Reveal Party</span>
+            <span>View My Assignment</span>
           </LinkButton>
         ) : event.hasAssignments ? (
-          <Button variant="outline" disabled title={event.isParticipant ? event.revealState === 'not_started' ? 'Assignments are private until the Host starts Reveal Party.' : 'Reveal status is unavailable; refresh the event before viewing an assignment.' : 'Only joined participants receive an assignment.'}>
+          <Button variant="outline" disabled title="Only joined participants receive a private assignment.">
             <Eye size={16} />
-            <span>{event.isParticipant ? event.revealState === 'not_started' ? 'Waiting for Reveal Party' : 'Reveal status unavailable' : 'Matching generated'}</span>
+            <span>Matching generated</span>
           </Button>
         ) : (
           <Button variant="outline" onClick={() => changeTab('assignments')}>
@@ -550,6 +569,12 @@ export const EventDashboardPage = () => {
             <span>Assignments</span>
           </Button>
         )}
+        {event.hasAssignments && event.isParticipant && (event.revealState === 'revealed' || event.revealState === 'completed') ? (
+          <LinkButton to={eventDashboardUrl(event, { orgName: organizationName, tab: 'reveal-party' })} variant="primary">
+            <Eye size={16} />
+            <span>Open Reveal Party</span>
+          </LinkButton>
+        ) : null}
       </div>
 
       {event.isParticipant && myQuestionnaireStatus === 'NOT_STARTED' && (
@@ -842,6 +867,7 @@ export const EventDashboardPage = () => {
             <Card>
               <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)' }}>Event Settings</h2>
+                <p style={{ margin: 0, color: 'var(--color-ink-600)', fontSize: 'var(--text-sm)' }}>Participation deadlines use UTC calendar dates and remain valid through the selected date. Saving a new deadline does not reopen a locked event.</p>
                 <InputField id="event-edit-name" label="Event Name" value={editForm.name ?? ''} onChange={(e) => setEditForm((current) => current ? { ...current, name: e.target.value } : current)} required />
                 <TextAreaField id="event-edit-description" label="Description" rows={3} value={editForm.description ?? ''} onChange={(e) => setEditForm((current) => current ? { ...current, description: e.target.value } : current)} />
                 <div className="sss-grid-2">
@@ -852,6 +878,7 @@ export const EventDashboardPage = () => {
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
                   <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving…' : 'Save Settings'}</Button>
+                  {event.status === 'locked' && !event.hasAssignments && <Button type="button" variant="navy" onClick={() => void handleReopen()} disabled={saving || !editForm.participationDeadline || editForm.participationDeadline < new Date().toISOString().slice(0, 10)}>Reopen Event</Button>}
                   {(event.status === 'draft' || event.status === 'cancelled') && !event.hasAssignments && <Button type="button" variant="outline" onClick={() => void handleDelete()} disabled={saving}>Delete Event</Button>}
                   {event.status === 'open' && !event.hasAssignments && <Button type="button" variant="navy" onClick={() => void handleInvite()} disabled={inviteLoading}>{inviteLoading ? 'Preparing…' : 'Create Invitation'}</Button>}
                 </div>
@@ -1008,7 +1035,7 @@ export const EventDashboardPage = () => {
               {event.isParticipant ? (
                 <Card>
                   <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)', marginBottom: '0.5rem' }}>Your Private Assignment</h2>
-                  {(event.hasAssignments || matchingStatus?.generated) && (event.revealState === 'revealed' || event.revealState === 'completed') ? (
+                  {(event.hasAssignments || matchingStatus?.generated) ? (
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.85rem' }}>
                       <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-700)' }}>
                         Your private assignment is ready.
@@ -1023,7 +1050,7 @@ export const EventDashboardPage = () => {
                     </div>
                   ) : event.hasAssignments || matchingStatus?.generated ? (
                     <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-500)' }}>
-                      {event.revealState === 'not_started' ? 'Your assignment stays private until the Host starts Reveal Party.' : 'Reveal status is unavailable. Refresh the event before opening your assignment.'}
+                      {event.revealState === 'not_started' ? 'Matching is ready. Your assignment is available privately now; Reveal Party is a separate event.' : 'Matching is ready. Open your private assignment.'}
                     </p>
                   ) : (
                     <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-500)' }}>
