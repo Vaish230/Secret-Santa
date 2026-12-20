@@ -74,6 +74,20 @@ describe('Phase 2 infrastructure security', () => {
       'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:DeleteItem', 'dynamodb:TransactWriteItems',
     ]));
     expect(vaultActions).not.toEqual(expect.arrayContaining(['dynamodb:Scan', 'dynamodb:Query', 'dynamodb:UpdateItem']));
+
+    const chatStatements = Object.values(template.findResources('AWS::IAM::Policy'))
+      .flatMap((policy) => policy.Properties.PolicyDocument.Statement)
+      .filter((statement) => {
+        const resources = Array.isArray(statement.Resource) ? statement.Resource : [statement.Resource];
+        return resources.some((resource: unknown) => String(JSON.stringify(resource)).includes('Chat'));
+      });
+    expect(chatStatements).toHaveLength(1);
+    const chatStatement = chatStatements[0]!;
+    const chatResources = Array.isArray(chatStatement.Resource) ? chatStatement.Resource : [chatStatement.Resource];
+    const chatActions = Array.isArray(chatStatement.Action) ? chatStatement.Action : [chatStatement.Action];
+    expect(chatResources).toHaveLength(1);
+    expect(JSON.stringify(chatResources[0])).toContain('Chat');
+    expect(chatActions.sort()).toEqual(['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query'].sort());
   }, 180000);
 
   it('creates a verified email Cognito user pool and a browser client without a secret', () => {
