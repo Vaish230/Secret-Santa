@@ -291,7 +291,7 @@ export class ApiStack extends Stack {
       CHAT_TABLE_NAME: props.chatTable.tableName,
     });
     chat.addToRolePolicy(new PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:Query'], resources: [props.mainTable.tableArn, props.vaultTable.tableArn] }));
-    chat.addToRolePolicy(new PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:PutItem'], resources: [props.chatTable.tableArn] }));
+    chat.addToRolePolicy(new PolicyStatement({ actions: ['dynamodb:Query', 'dynamodb:PutItem'], resources: [props.chatTable.tableArn] }));
     api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/chat', methods: [HttpMethod.GET, HttpMethod.POST], integration: new HttpLambdaIntegration('EventAnonymousChatRoute', chat) });
     api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/chat/unread', methods: [HttpMethod.GET], integration: new HttpLambdaIntegration('EventAnonymousChatUnreadRoute', chat) });
     api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/chat/read', methods: [HttpMethod.POST], integration: new HttpLambdaIntegration('EventAnonymousChatReadRoute', chat) });
