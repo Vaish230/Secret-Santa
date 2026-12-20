@@ -11,7 +11,7 @@ if (!['dev', 'staging', 'prod'].includes(stage)) {
 }
 
 const origin = app.node.tryGetContext('origin') ?? (stage === 'dev'
-  ? 'http://localhost:5173,http://localhost:5174'
+  ? 'http://localhost:5173,http://localhost:5174,https://secret-santa-7zrsm1.amplify.app'
   : 'http://localhost:5173');
 const origins = String(origin).split(',').map((value) => value.trim()).filter(Boolean);
 const cognitoUserPoolId = app.node.tryGetContext('cognitoUserPoolId') ?? process.env.COGNITO_USER_POOL_ID;
