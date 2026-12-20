@@ -25,8 +25,12 @@ Workspaces: `shared` (API contracts), `backend`, `frontend`, `infrastructure`.
   with only `UpdateItem` permission.
 - Lambda roles receive item-read access only to the Main table for these read endpoints. The Vault
   table is not granted to general profile, organisation, or event handlers.
-- The uploads bucket blocks public access, enforces TLS, and is stage-specific. Future upload flows
-  must use short-lived pre-signed URLs and resource authorization before issuing them.
+- The uploads bucket blocks public access, enforces TLS, and is stage-specific. Gift submissions use
+  short-lived pre-signed uploads only after event membership and assignment checks. Reveal downloads
+  are signed only for the recipient currently shown in an active Reveal Party round.
+- Bedrock gift recommendations run in a protected Lambda. The Lambda uses only the assigned
+  recipient's consented questionnaire fields and the event budget; the model ID and narrowly scoped
+  invocation resource are configured through CDK context or deployment environment variables.
 
 ## Environment stages
 

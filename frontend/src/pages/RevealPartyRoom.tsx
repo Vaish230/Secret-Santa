@@ -8,6 +8,25 @@ import { TextAreaField } from '../components/ui/Input';
 import { ErrorState, LoadingState } from '../components/ui/StateDisplay';
 import { eventApiPath } from './event-route';
 
+const GiftSubmissionPreview = ({ event, roundNumber }: { event?: EventSummary; roundNumber: number }) => {
+  const [submission, setSubmission] = useState<{ imageUrl: string | null; description: string } | null>(null);
+  useEffect(() => {
+    if (!event) return;
+    let active = true;
+    const load = () => apiGet<{ imageUrl: string | null; description: string }>(eventApiPath(event, `/gift-submission/rounds/${roundNumber}`))
+      .then((value) => { if (active) setSubmission(value); })
+      .catch(() => { if (active) setSubmission(null); });
+    void load();
+    const timer = window.setInterval(() => void load(), 60_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [event?.id, event?.orgId, roundNumber]);
+  if (!submission) return null;
+  return <div style={{ display: 'grid', gap: '.6rem', margin: '.8rem 0' }}>
+    {submission.imageUrl && <img src={submission.imageUrl} alt="Gift submitted anonymously" style={{ width: '100%', maxHeight: 420, objectFit: 'contain', borderRadius: 12, background: 'rgba(255,255,255,.08)' }} />}
+    {submission.description && <p style={{ color: 'var(--color-ice-100)', margin: 0 }}>{submission.description}</p>}
+  </div>;
+};
+
 const stateLabel: Record<RevealPartyRoomView['state'], string> = {
   not_started: 'Not started', waiting: 'Waiting for the next gift', guessing: 'Guessing is open', closing: 'Closing guesses',
   results: 'Guesses are in', revealing: 'Preparing the reveal', giver_revealed: 'Giver revealed', completed: 'Party complete',
@@ -43,13 +62,14 @@ export const RevealedRound = ({ round }: { round: RevealPartyRoundView }) => (
   </Card>
 );
 
-export const RoundCard = ({ round }: { round: RevealPartyRoundView }) => (
+export const RoundCard = ({ round, event }: { round: RevealPartyRoundView; event?: EventSummary }) => (
   <Card dark style={{ padding: 'clamp(1rem, 4vw, 1.75rem)', background: 'linear-gradient(145deg, #153e37 0%, #102d45 58%, #692533 100%)' }}>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '.5rem' }}>
       <Badge tone="gold">Gift {round.roundNumber} of {round.totalRounds}</Badge>
       <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ice-200)' }}>{round.guessCount} of {round.eligibleGuessCount} guesses submitted</span>
     </div>
     <h2 style={{ color: '#fff', fontSize: 'clamp(1.45rem, 4vw, 2.15rem)', margin: '.9rem 0 .45rem' }}>{round.recipientName}'s gift</h2>
+    <GiftSubmissionPreview event={event} roundNumber={round.roundNumber} />
     <p style={{ color: '#fff', fontSize: 'var(--text-lg)', fontWeight: 700, margin: '0 0 .8rem' }}>Who gave this gift to {round.recipientName}?</p>
     {round.giftDescription ? <p style={{ color: 'var(--color-ice-200)', lineHeight: 1.6, margin: '0 0 1rem' }}>{round.giftDescription}</p> : <p style={{ color: 'var(--color-ice-200)', fontStyle: 'italic', margin: '0 0 1rem' }}>No gift description was added for this round.</p>}
     <div style={{ borderTop: '1px solid rgba(255,255,255,.2)', paddingTop: '.8rem' }}>
@@ -174,7 +194,7 @@ export const RevealPartyRoom = ({
         {isHost && canStartNext && <RoundSetup disabled={busy} giftDescription={giftDescription} onDescription={setGiftDescription} onStart={() => void perform('/reveal-party/rounds/next', { ...(giftDescription.trim() ? { giftDescription: giftDescription.trim() } : {}) })} />}
       </Card>}
 
-      {round && ['guessing', 'closing', 'results', 'revealing', 'giver_revealed'].includes(room.state) && <RoundCard round={round} />}
+      {round && ['guessing', 'closing', 'results', 'revealing', 'giver_revealed'].includes(room.state) && <RoundCard round={round} event={event} />}
 
       {room.state === 'guessing' && round && <Card>
         {isHost && <p role="status" style={{ marginTop: 0, color: 'var(--color-ink-600)' }}>

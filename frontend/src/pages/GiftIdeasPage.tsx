@@ -1,6 +1,9 @@
 import { BookOpen, Coffee, Cpu, Gift, HeartHandshake, Sparkles, Tag, Wallet } from 'lucide-react';
-import { useState } from 'react';
-import { Button } from '../components/ui/Button';
+import { useCallback, useState } from 'react';
+import type { EventSummary } from '@sss/shared';
+import { apiGet } from '../api/client';
+import { eventApiPath } from './event-route';
+import { Button, LinkButton } from '../components/ui/Button';
 import { Badge, Card } from '../components/ui/Card';
 import { EmptyState } from '../components/ui/StateDisplay';
 import { GIFT_SUGGESTIONS, type GiftSuggestion } from '../data/mockWorkspace';
@@ -35,10 +38,27 @@ const categoryIcon = (category: GiftSuggestion['category']) => {
   }
 };
 
-export const GiftIdeasPage = () => {
+interface Recommendation { title: string; idea: string; estimatedPrice: number }
+interface RecommendationResponse { status: string; currency?: string; minBudget?: number; maxBudget?: number; recommendations: Recommendation[] }
+
+export const GiftIdeasPage = ({ event }: { event?: EventSummary }) => {
   const [selectedCategory, setSelectedCategory] = useState<'All' | GiftSuggestion['category']>('All');
   const [selectedBudget, setSelectedBudget] = useState<'all' | GiftSuggestion['budgetTier']>('all');
   const [selectedGift, setSelectedGift] = useState<GiftSuggestion | null>(null);
+  const [recommendations, setRecommendations] = useState<RecommendationResponse | null>(null);
+  const [recommendationsLoading, setRecommendationsLoading] = useState(false);
+  const [recommendationsError, setRecommendationsError] = useState<string | null>(null);
+
+  const loadRecommendations = useCallback(async () => {
+    if (!event) return;
+    setRecommendationsLoading(true);
+    setRecommendationsError(null);
+    try {
+      setRecommendations(await apiGet<RecommendationResponse>(eventApiPath(event, '/gift-recommendations')));
+    } catch (cause) {
+      setRecommendationsError(cause instanceof Error ? cause.message : 'Personalized ideas could not be loaded.');
+    } finally { setRecommendationsLoading(false); }
+  }, [event?.id, event?.orgId]);
 
   const filtered = GIFT_SUGGESTIONS.filter((item) => {
     const matchesCat = selectedCategory === 'All' || item.category === selectedCategory;
@@ -55,19 +75,34 @@ export const GiftIdeasPage = () => {
               <Sparkles size={27} />
               <span>Gift Ideas</span>
             </h1>
-            <Badge tone="ai">AI-Curated</Badge>
+            <Badge tone="navy">Sample ideas</Badge>
           </div>
           <p className="sss-page-subtitle">
-            Tailored recommendations for Sneha Kulkarni based on wishlist preferences and company
-            budget guidelines.
+            Browse sample suggestions by category and budget. Personalized recommendations will be event-specific and respect the event budget and your recipient’s sharing consent.
           </p>
         </div>
 
-        <Button variant="ai" onClick={() => setSelectedBudget('all')}>
-          <Sparkles size={16} />
-          <span>Get More Ideas</span>
-        </Button>
+        {event ? <Button variant="ai" disabled={recommendationsLoading || !event.hasAssignments || !['revealed', 'completed'].includes(String(event.revealState))} onClick={() => void loadRecommendations()}>
+          <Sparkles size={16} /><span>{recommendationsLoading ? 'Finding ideas…' : 'Get personalized ideas'}</span>
+        </Button> : <Button variant="outline" onClick={() => setSelectedBudget('all')}><Sparkles size={16} /><span>Show all sample ideas</span></Button>}
       </div>
+
+      {!event && <Card style={{ marginBottom: '1.5rem' }}>
+        <p style={{ margin: 0 }}>To get recommendations for an assigned recipient, open an event and choose its Gift Ideas tab after the assignment reveal.</p>
+        <LinkButton to="/events" variant="primary" size="sm" style={{ marginTop: '.75rem' }}>Open My Events</LinkButton>
+      </Card>}
+      {event && <Card aria-live="polite" style={{ marginBottom: '1.5rem' }}>
+        <h2 style={{ color: 'var(--color-navy-900)', marginTop: 0 }}>Ideas for your assigned recipient</h2>
+        {!event.hasAssignments || !['revealed', 'completed'].includes(String(event.revealState))
+          ? <p style={{ marginBottom: 0 }}>Personalized recommendations open after matching and the assignment reveal.</p>
+          : <p style={{ marginBottom: 0 }}>Recommendations use only the recipient preferences they chose to share and this event’s budget ({event.currency ?? 'INR'} {event.minBudget}–{event.maxBudget}).</p>}
+        {recommendationsError && <p role="alert" style={{ color: 'var(--color-danger-700, #9b1c1c)' }}>{recommendationsError}</p>}
+        {recommendations?.status && recommendations.status !== 'SHARED' && <p role="status">The recipient has not shared a completed gift profile, so personalized recommendations are unavailable.</p>}
+        {recommendations?.recommendations.map((idea) => <div key={idea.title} style={{ padding: '.75rem 0', borderTop: '1px solid var(--border-subtle)' }}>
+          <strong>{idea.title}</strong><p style={{ margin: '.25rem 0', color: 'var(--color-ink-700)' }}>{idea.idea}</p>
+          <span style={{ color: 'var(--color-ink-500)', fontSize: 'var(--text-sm)' }}>Estimated {recommendations.currency ?? event.currency ?? 'INR'} {idea.estimatedPrice}</span>
+        </div>)}
+      </Card>}
 
       {/* Filters */}
       <Card style={{ marginBottom: '1.5rem', padding: '1.1rem 1.35rem' }}>
@@ -178,7 +213,7 @@ export const GiftIdeasPage = () => {
                       right: 10,
                     }}
                   >
-                    <Badge tone="ai">{gift.matchScore}% Match</Badge>
+                    <Badge tone="navy">Sample idea</Badge>
                   </span>
                 </div>
 

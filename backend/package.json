@@ -10,8 +10,11 @@
     "build": "esbuild src/modules/health/health.handler.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/health/index.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.1194.0",
     "@aws-sdk/client-dynamodb": "^3.1192.0",
+    "@aws-sdk/client-s3": "^3.1194.0",
     "@aws-sdk/lib-dynamodb": "^3.1192.0",
+    "@aws-sdk/s3-request-presigner": "^3.1194.0",
     "@sss/shared": "^0.1.0",
     "jose": "^6.3.1",
     "zod": "^4.6.7"

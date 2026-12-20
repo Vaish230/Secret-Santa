@@ -7,7 +7,6 @@ import { localTestMode } from '../../auth/config';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home', end: true },
-  { to: '/organizations', label: 'Groups', end: false },
   { to: '/events', label: 'My Events', end: false },
   { to: '/gift-ideas', label: 'Gift Ideas', end: false },
 ];

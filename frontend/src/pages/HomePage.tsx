@@ -37,6 +37,13 @@ const FEATURES = [
   },
 ];
 
+const FAQS = [
+  { question: 'How do I start an exchange?', answer: 'Create an event, set its budget and dates, then invite the people taking part.' },
+  { question: 'How do participants join?', answer: 'They sign in, open the event invitation link or enter its code, and join the event.' },
+  { question: 'Can anyone else see my gift preferences?', answer: 'Your questionnaire answers stay private. After matching, only the preferences you opted to share can be shown to your assigned giver.' },
+  { question: 'When can I see my assignment?', answer: 'The Host generates the draw and starts the reveal. Your assignment is shown only to you.' },
+];
+
 export const HomePage = () => {
   return (
     <div className="sss-animate-in sss-home-page" style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
@@ -150,6 +157,41 @@ export const HomePage = () => {
               </Card>
             );
           })}
+        </div>
+      </section>
+
+      <section aria-labelledby="sss-how-it-works">
+        <div className="sss-section-heading">
+          <h2 id="sss-how-it-works">How it works</h2>
+          <p>Set up the exchange, share your preferences and take part in the reveal.</p>
+        </div>
+        <div className="sss-grid-4">
+          {[
+            ['1', 'Create an event', 'Choose a date, budget and event settings.'],
+            ['2', 'Invite everyone', 'Share the event invite so participants can join.'],
+            ['3', 'Add gift preferences', 'Participants complete their private questionnaire.'],
+            ['4', 'Reveal and celebrate', 'The Host generates the draw and starts the event reveal.'],
+          ].map(([step, title, description]) => (
+            <Card key={step}>
+              <div aria-hidden="true" className="sss-step-number">{step}</div>
+              <h3>{title}</h3>
+              <p>{description}</p>
+            </Card>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="sss-home-faq">
+        <div className="sss-section-heading">
+          <h2 id="sss-home-faq">Frequently asked questions</h2>
+        </div>
+        <div style={{ display: 'grid', gap: '.75rem' }}>
+          {FAQS.map((item) => (
+            <details key={item.question} className="sss-faq-item">
+              <summary>{item.question}</summary>
+              <p>{item.answer}</p>
+            </details>
+          ))}
         </div>
       </section>
     </div>

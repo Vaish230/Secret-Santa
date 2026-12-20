@@ -757,6 +757,13 @@ textarea {
 .sss-gift-profile-legacy dt { color: var(--color-navy-900); font-weight: 650; }
 .sss-gift-profile-legacy dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sss-gift-profile-consent { color: var(--color-ink-500); font-size: var(--text-xs); }
+.sss-section-heading { margin: 0 0 1rem; }
+.sss-section-heading h2 { margin: 0 0 .35rem; color: var(--color-navy-900); font-size: var(--text-2xl); }
+.sss-section-heading p { margin: 0; color: var(--color-ink-500); }
+.sss-step-number { display: grid; width: 2.25rem; height: 2.25rem; place-items: center; margin-bottom: .8rem; border-radius: 50%; background: var(--color-ice-100); color: var(--color-navy-900); font-weight: 800; }
+.sss-faq-item { padding: 1rem 1.15rem; border: 1px solid var(--border-subtle); border-radius: .9rem; background: rgba(255,255,255,.92); color: var(--color-navy-900); }
+.sss-faq-item summary { cursor: pointer; font-weight: 700; }
+.sss-faq-item p { margin: .7rem 0 0; color: var(--color-ink-600); line-height: 1.6; }
 @media (max-width: 560px) {
   .sss-gift-profile-legacy dl div { grid-template-columns: 1fr; gap: .2rem; }
   .sss-gift-profile-header > button { width: 100%; }

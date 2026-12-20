@@ -10,6 +10,8 @@ import { handler as eventHandler } from './modules/events/get.handler';
 import { handler as manageEventsHandler } from './modules/events/manage.handler';
 import { handler as matchingHandler } from './modules/events/matching.handler';
 import { handler as chatHandler } from './modules/events/chat.handler';
+import { handler as giftSubmissionHandler } from './modules/events/gift-submission.handler';
+import { handler as giftRecommendationsHandler } from './modules/events/gift-recommendations.handler';
 import { handler as revealPartyHandler } from './modules/events/reveal-party.handler';
 import { handler as friendshipQuestionnaireHandler } from './modules/events/friendship-questionnaire.handler';
 import { handler as participantsHandler } from './modules/events/participants.handler';
@@ -139,6 +141,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   const hostRematchMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/matching/host-inclusion-rematch$`));
   const matchingMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/matching$`));
   const chatMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/chat(?:/(unread|read))?$`));
+  const giftSubmissionMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/gift-submission(?:/(upload-url|complete|me|rounds/\\d+))?$`));
+  const giftRecommendationsMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/gift-recommendations$`));
   const assignmentMeMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/assignment/me$`));
   const participantsMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/participants(?:/([^/]+))?$`));
   const questionnaireMatch = url.pathname.match(new RegExp(`^${eventPrefix}/events/([^/]+)/questionnaire/(definition|me)$`));
@@ -153,7 +157,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   const isMe = url.pathname === '/me';
 
   const protectedPath =
-    isMe || isProfile || isOrgsRoot || isLocalSession || isLocalSignOut || Boolean(orgMemberMatch || orgInviteMatch || orgSubMatch || eventMatch || manageEventMatch || eventRevealMatch || revealPartyMatch || friendshipQuestionnaireMatch || restrictionItemMatch || restrictionsMatch || matchingGenerateMatch || hostRematchMatch || matchingMatch || chatMatch || assignmentMeMatch || participantsMatch || questionnaireMatch || eventInviteMatch || eventCollectionMatch || eventJoin);
+    isMe || isProfile || isOrgsRoot || isLocalSession || isLocalSignOut || Boolean(orgMemberMatch || orgInviteMatch || orgSubMatch || eventMatch || manageEventMatch || eventRevealMatch || revealPartyMatch || friendshipQuestionnaireMatch || restrictionItemMatch || restrictionsMatch || matchingGenerateMatch || hostRematchMatch || matchingMatch || chatMatch || giftSubmissionMatch || giftRecommendationsMatch || assignmentMeMatch || participantsMatch || questionnaireMatch || eventInviteMatch || eventCollectionMatch || eventJoin);
   if (!protectedPath) {
     sendJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: 'Route not found.' } });
     return;
@@ -202,6 +206,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             ? { orgId: pathValue(assignmentMeMatch, 1), eventId: pathValue(assignmentMeMatch, 2) }
             : chatMatch
               ? { orgId: pathValue(chatMatch, 1), eventId: pathValue(chatMatch, 2) }
+      : giftSubmissionMatch
+        ? { orgId: pathValue(giftSubmissionMatch, 1), eventId: pathValue(giftSubmissionMatch, 2) }
+        : giftRecommendationsMatch
+          ? { orgId: pathValue(giftRecommendationsMatch, 1), eventId: pathValue(giftRecommendationsMatch, 2) }
             : questionnaireMatch
               ? { orgId: pathValue(questionnaireMatch, 1), eventId: pathValue(questionnaireMatch, 2), scope: pathValue(questionnaireMatch, 3) }
     : participantsMatch
@@ -243,6 +251,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         ? matchingHandler
         : chatMatch
           ? chatHandler
+          : giftSubmissionMatch
+            ? giftSubmissionHandler
+            : giftRecommendationsMatch
+              ? giftRecommendationsHandler
         : questionnaireMatch
           ? questionnaireHandler
         : participantsMatch

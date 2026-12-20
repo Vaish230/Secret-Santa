@@ -5,7 +5,7 @@ import type { Construct } from 'constructs';
 export class StorageStack extends Stack {
   readonly uploadsBucket: Bucket;
 
-  constructor(scope: Construct, id: string, props: StackProps & { stage: string; origin: string }) {
+  constructor(scope: Construct, id: string, props: StackProps & { stage: string; origin: string; origins?: string[] }) {
     super(scope, id, props);
     const production = props.stage === 'prod';
 
@@ -17,7 +17,7 @@ export class StorageStack extends Stack {
       // Versioning is useful for production recovery, but can retain old uploads and add storage cost.
       versioned: production,
       cors: [{
-        allowedOrigins: [props.origin],
+        allowedOrigins: props.origins ?? [props.origin],
         allowedMethods: [HttpMethods.GET, HttpMethods.PUT],
         allowedHeaders: ['authorization', 'content-type', 'x-amz-*'],
         exposedHeaders: ['ETag'],

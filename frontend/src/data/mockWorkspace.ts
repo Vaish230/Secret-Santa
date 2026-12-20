@@ -58,7 +58,7 @@ export const GIFT_SUGGESTIONS: GiftSuggestion[] = [
     category: 'Accessories',
     price: 699,
     budgetTier: '500-1000',
-    matchReason: 'Matches recipient wishlist: "Minimalist desk essentials & coffee"',
+    matchReason: 'Sample suggestion; confirm it fits your recipient’s shared preferences.',
     matchScore: 96,
   },
   {
@@ -67,7 +67,7 @@ export const GIFT_SUGGESTIONS: GiftSuggestion[] = [
     category: 'Books',
     price: 749,
     budgetTier: '500-1000',
-    matchReason: 'Curated for Product & UX professionals',
+    matchReason: 'Sample suggestion; confirm it fits your recipient’s shared preferences.',
     matchScore: 94,
   },
   {
@@ -76,7 +76,7 @@ export const GIFT_SUGGESTIONS: GiftSuggestion[] = [
     category: 'Tech & Desk',
     price: 949,
     budgetTier: '500-1000',
-    matchReason: 'High utility for hybrid office workstations',
+    matchReason: 'Sample suggestion; confirm it fits your recipient’s shared preferences.',
     matchScore: 91,
   },
   {
@@ -85,7 +85,7 @@ export const GIFT_SUGGESTIONS: GiftSuggestion[] = [
     category: 'Gourmet',
     price: 850,
     budgetTier: '500-1000',
-    matchReason: 'Alcohol-free corporate-friendly seasonal hamper',
+    matchReason: 'Sample suggestion; confirm it fits your recipient’s shared preferences.',
     matchScore: 89,
   },
   {
@@ -94,7 +94,7 @@ export const GIFT_SUGGESTIONS: GiftSuggestion[] = [
     category: 'Wellness & Care',
     price: 1299,
     budgetTier: '1000-2500',
-    matchReason: 'Popular winter wellness pick within mid-tier budgets',
+    matchReason: 'Sample suggestion; confirm it fits your recipient’s shared preferences.',
     matchScore: 88,
   },
   {
@@ -103,7 +103,7 @@ export const GIFT_SUGGESTIONS: GiftSuggestion[] = [
     category: 'Tech & Desk',
     price: 1499,
     budgetTier: '1000-2500',
-    matchReason: 'Ideal for remote and hybrid engineering teams',
+    matchReason: 'Sample suggestion; confirm it fits your recipient’s shared preferences.',
     matchScore: 93,
   },
 ];

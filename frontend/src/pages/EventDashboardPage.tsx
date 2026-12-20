@@ -29,6 +29,8 @@ import { AnonymousChatPage } from './AnonymousChatPage';
 import { eventApiPath, eventDashboardUrl, eventRevealUrl } from './event-route';
 import { RevealPartyRoom } from './RevealPartyRoom';
 import { FriendshipQuestionnairePage } from './FriendshipQuestionnairePage';
+import { GiftIdeasPage } from './GiftIdeasPage';
+import { GiftSubmissionPage } from './GiftSubmissionPage';
 import { shouldShowNewChatToast, totalUnreadMessages } from './unread-chat-notifications';
 import { dashboardTabUrl, EMPTY_QUESTIONNAIRE_ANSWERS, hydrateQuestionnaireAnswers, initialQuestionnaireProfileUiState, questionnaireAnswerInput, questionnaireProfileUiReducer, questionnaireViewMode, visibleLegacyQuestionnaireAnswers } from './questionnaire-profile';
 
@@ -40,6 +42,7 @@ type DashboardTab =
   | 'restrictions'
   | 'assignments'
   | 'gift-ideas'
+  | 'gift-submission'
   | 'reveal-party'
   | 'gift-chat'
   | 'settings';
@@ -79,6 +82,7 @@ const SIDEBAR_ITEMS: { id: DashboardTab; label: string; icon: typeof LayoutDashb
   { id: 'restrictions', label: 'Restrictions', icon: ShieldAlert },
   { id: 'assignments', label: 'Assignments', icon: Gift },
   { id: 'gift-ideas', label: 'Gift Ideas', icon: Sparkles },
+  { id: 'gift-submission', label: 'Gift Submission', icon: Gift },
   { id: 'reveal-party', label: 'Reveal Party', icon: Star },
   { id: 'gift-chat', label: 'Anonymous Gift Chat', icon: MessageCircle },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -1037,6 +1041,10 @@ export const EventDashboardPage = () => {
             <AnonymousChatPage eventId={event.id} orgId={event.orgId} embedded />
           )}
 
+          {activeTab === 'gift-ideas' && event && <GiftIdeasPage event={event} />}
+
+          {activeTab === 'gift-submission' && event && <GiftSubmissionPage event={event} />}
+
           {activeTab === 'reveal-party' && event && (
             event.isParticipant
               ? <RevealPartyRoom
@@ -1053,22 +1061,6 @@ export const EventDashboardPage = () => {
             <ErrorState message="You do not have permission to manage these event details." />
           )}
 
-          {activeTab !== 'overview' && activeTab !== 'settings' && activeTab !== 'participants' && activeTab !== 'questionnaire' && activeTab !== 'friendship' && activeTab !== 'restrictions' && activeTab !== 'assignments' && activeTab !== 'gift-chat' && activeTab !== 'reveal-party' && (
-            <Card>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--color-navy-900)', textTransform: 'capitalize' }}>
-                  {activeTab.replace('-', ' ')}
-                </h2>
-                <Badge tone="navy">Not available yet</Badge>
-              </div>
-              <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-700)', marginBottom: '1.25rem' }}>
-                This event feature does not have a backend workflow yet.
-              </p>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
-                <LinkButton to="/events" variant="primary" size="sm">Back to Events</LinkButton>
-              </div>
-            </Card>
-          )}
         </div>
       </div>
 

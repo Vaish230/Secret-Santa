@@ -11,6 +11,7 @@ describe('Phase 2 infrastructure security', () => {
     const app = new App({ outdir: 'cdk.out/test-security-routes' });
     const data = new DataStack(app, 'test-data', { stage: 'dev' });
     const auth = new AuthStack(app, 'test-auth', { stage: 'dev', mainTable: data.mainTable });
+    const storage = new StorageStack(app, 'test-storage', { stage: 'dev', origin: 'http://localhost:5173' });
     const api = new ApiStack(app, 'test-api', {
       stage: 'dev',
       origin: 'http://localhost:5173',
@@ -19,6 +20,10 @@ describe('Phase 2 infrastructure security', () => {
       mainTable: data.mainTable,
       vaultTable: data.vaultTable,
       chatTable: data.chatTable,
+      gameTable: data.gameTable,
+      uploadsBucket: storage.uploadsBucket,
+      bedrockModelId: 'test-model',
+      bedrockModelArns: ['arn:aws:bedrock:ap-southeast-2::foundation-model/test-model'],
     });
     const template = Template.fromStack(api);
 
@@ -47,6 +52,10 @@ describe('Phase 2 infrastructure security', () => {
       'POST /orgs/{orgId}/events/{eventId}/chat',
       'GET /orgs/{orgId}/events/{eventId}/chat/unread',
       'POST /orgs/{orgId}/events/{eventId}/chat/read',
+      'GET /orgs/{orgId}/events/{eventId}/gift-submission/{action}',
+      'POST /orgs/{orgId}/events/{eventId}/gift-submission/{action}',
+      'GET /orgs/{orgId}/events/{eventId}/gift-submission/rounds/{roundNumber}',
+      'GET /orgs/{orgId}/events/{eventId}/gift-recommendations',
     ]) {
       template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
         RouteKey: route,
@@ -65,7 +74,7 @@ describe('Phase 2 infrastructure security', () => {
       'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:DeleteItem', 'dynamodb:TransactWriteItems',
     ]));
     expect(vaultActions).not.toEqual(expect.arrayContaining(['dynamodb:Scan', 'dynamodb:Query', 'dynamodb:UpdateItem']));
-  }, 120000);
+  }, 180000);
 
   it('creates a verified email Cognito user pool and a browser client without a secret', () => {
     const app = new App({ outdir: 'cdk.out/test-security-auth' });

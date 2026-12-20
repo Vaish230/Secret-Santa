@@ -5,6 +5,7 @@ import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import { UserPool, UserPoolClient, type IUserPool, type IUserPoolClient } from 'aws-cdk-lib/aws-cognito';
 import type { ITable } from 'aws-cdk-lib/aws-dynamodb';
+import type { IBucket } from 'aws-cdk-lib/aws-s3';
 import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { Runtime } from 'aws-cdk-lib/aws-lambda';
 import { NodejsFunction, OutputFormat } from 'aws-cdk-lib/aws-lambda-nodejs';
@@ -15,10 +16,15 @@ const root = (path: string) => fileURLToPath(new URL(`../../${path}`, import.met
 interface ApiStackProps extends StackProps {
   stage: string;
   origin: string;
+  origins?: string[];
   userPool?: IUserPool;
   userPoolClient?: IUserPoolClient;
   cognitoUserPoolId?: string;
   cognitoClientId?: string;
+  gameTable: ITable;
+  uploadsBucket: IBucket;
+  bedrockModelId?: string;
+  bedrockModelArns?: string[];
   mainTable: ITable;
   vaultTable: ITable;
   chatTable: ITable;
@@ -46,23 +52,23 @@ export class ApiStack extends Stack {
       defaultAuthorizer: jwtAuthorizer,
       defaultAuthorizationScopes: ['aws.cognito.signin.user.admin'],
       corsPreflight: {
-        allowOrigins: [props.origin],
+        allowOrigins: props.origins ?? [props.origin],
         allowHeaders: ['authorization', 'content-type'],
         allowMethods: [CorsHttpMethod.GET, CorsHttpMethod.POST, CorsHttpMethod.PUT, CorsHttpMethod.PATCH, CorsHttpMethod.DELETE],
         maxAge: Duration.hours(1),
       },
     });
 
-    const makeFunction = (name: string, entry: string, extraEnvironment: Record<string, string> = {}) => new NodejsFunction(this, name, {
+    const makeFunction = (name: string, entry: string, extraEnvironment: Record<string, string> = {}, timeoutSeconds = 10) => new NodejsFunction(this, name, {
       entry: root(entry),
       projectRoot: root(''),
       depsLockFilePath: root('package-lock.json'),
       runtime: Runtime.NODEJS_22_X,
-      timeout: Duration.seconds(10),
+      timeout: Duration.seconds(timeoutSeconds),
       memorySize: 256,
       environment: {
         STAGE: props.stage,
-        ALLOWED_ORIGIN: props.origin,
+        ALLOWED_ORIGIN: (props.origins ?? [props.origin])[0] ?? props.origin,
         MAIN_TABLE_NAME: props.mainTable.tableName,
         COGNITO_USER_POOL_ID: userPool.userPoolId,
         COGNITO_CLIENT_ID: userPoolClient.userPoolClientId,
@@ -292,6 +298,32 @@ export class ApiStack extends Stack {
     api.addRoutes({ path: '/events/{eventId}/chat', methods: [HttpMethod.GET, HttpMethod.POST], integration: new HttpLambdaIntegration('StandaloneEventAnonymousChatRoute', chat) });
     api.addRoutes({ path: '/events/{eventId}/chat/unread', methods: [HttpMethod.GET], integration: new HttpLambdaIntegration('StandaloneEventAnonymousChatUnreadRoute', chat) });
     api.addRoutes({ path: '/events/{eventId}/chat/read', methods: [HttpMethod.POST], integration: new HttpLambdaIntegration('StandaloneEventAnonymousChatReadRoute', chat) });
+
+    const giftSubmission = makeFunction('EventGiftSubmission', 'backend/src/modules/events/gift-submission.handler.ts', {
+      VAULT_TABLE_NAME: props.vaultTable.tableName,
+      GAME_TABLE_NAME: props.gameTable.tableName,
+      UPLOADS_BUCKET_NAME: props.uploadsBucket.bucketName,
+    });
+    giftSubmission.addToRolePolicy(new PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'], resources: [props.mainTable.tableArn, props.vaultTable.tableArn, props.gameTable.tableArn] }));
+    giftSubmission.addToRolePolicy(new PolicyStatement({ actions: ['dynamodb:Query'], resources: [`${props.gameTable.tableArn}/index/GSI1`] }));
+    props.uploadsBucket.grantPut(giftSubmission, 'events/*');
+    props.uploadsBucket.grantRead(giftSubmission, 'events/*');
+    api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/gift-submission/{action}', methods: [HttpMethod.GET, HttpMethod.POST], integration: new HttpLambdaIntegration('EventGiftSubmissionRoute', giftSubmission) });
+    api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/gift-submission/rounds/{roundNumber}', methods: [HttpMethod.GET], integration: new HttpLambdaIntegration('EventGiftRoundImageRoute', giftSubmission) });
+    api.addRoutes({ path: '/events/{eventId}/gift-submission/{action}', methods: [HttpMethod.GET, HttpMethod.POST], integration: new HttpLambdaIntegration('StandaloneEventGiftSubmissionRoute', giftSubmission) });
+    api.addRoutes({ path: '/events/{eventId}/gift-submission/rounds/{roundNumber}', methods: [HttpMethod.GET], integration: new HttpLambdaIntegration('StandaloneEventGiftRoundImageRoute', giftSubmission) });
+
+    const recommendations = makeFunction('GiftRecommendations', 'backend/src/modules/events/gift-recommendations.handler.ts', {
+      VAULT_TABLE_NAME: props.vaultTable.tableName,
+      BEDROCK_MODEL_ID: props.bedrockModelId ?? '',
+    }, 30);
+    recommendations.addToRolePolicy(new PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:Query'], resources: [props.mainTable.tableArn, props.vaultTable.tableArn] }));
+    recommendations.addToRolePolicy(new PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [`${props.mainTable.tableArn}/index/GSI2`] }));
+    if (props.bedrockModelArns?.length) {
+      recommendations.addToRolePolicy(new PolicyStatement({ actions: ['bedrock:InvokeModel'], resources: props.bedrockModelArns }));
+    }
+    api.addRoutes({ path: '/orgs/{orgId}/events/{eventId}/gift-recommendations', methods: [HttpMethod.GET], integration: new HttpLambdaIntegration('EventGiftRecommendationsRoute', recommendations) });
+    api.addRoutes({ path: '/events/{eventId}/gift-recommendations', methods: [HttpMethod.GET], integration: new HttpLambdaIntegration('StandaloneEventGiftRecommendationsRoute', recommendations) });
 
     new CfnOutput(this, 'ApiUrl', { value: api.apiEndpoint });
   }

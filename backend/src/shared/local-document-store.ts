@@ -13,6 +13,7 @@ type WriteAction = { Put?: Item; Update?: Item; Delete?: Item };
 export const LOCAL_MAIN_TABLE = 'sss-local-main';
 export const LOCAL_VAULT_TABLE = 'sss-local-vault';
 export const LOCAL_CHAT_TABLE = 'sss-local-chat';
+export const LOCAL_GAME_TABLE = 'sss-local-game';
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../');
 export const LOCAL_DATA_FILE = resolve(repositoryRoot, '.local-data/secret-santa.json');
